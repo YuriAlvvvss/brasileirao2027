@@ -151,6 +151,8 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+!.env.example
 .envrc
 .venv
 env/
@@ -158,6 +160,15 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+
+# Project-specific cache & frontend build
+engine/cache/
+node_modules/
+web/dist/
+.vite/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
 
 # Conda environments
 conda-meta/

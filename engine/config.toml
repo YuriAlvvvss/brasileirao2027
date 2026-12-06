@@ -1,0 +1,27 @@
+[competition]
+code = "BSA"
+prior_season = 2025
+target_season = 2026
+cutoff_round = 30
+# cutoff_date = "2026-10-26T03:00:00Z" # Opcional: sobrescreve cutoff_round se definido
+
+[api]
+base_url = "https://api.football-data.org/v4"
+cache_dir = "cache"
+target_season_ttl_hours = 6.0
+request_timeout_seconds = 30.0
+max_retries = 5
+
+[model]
+half_life_days = 180.0
+l2_penalty = 2.0
+max_goals = 7
+rho_min = -0.25
+rho_max = 0.25
+
+[simulation]
+n_simulations = 10000
+seed = 2026
+
+[output]
+dir = "../web/public/data"
