@@ -25,3 +25,8 @@ seed = 2026
 
 [output]
 dir = "../web/public/data"
+
+# [display_names]
+# Sobrescritas opcionais de nome de exibição em PT-BR mapeadas por ID da football-data.org.
+# Exemplo: "1766" = "Atlético-MG"
+# Clubes não listados (ex.: novidades de 2027) usam automaticamente o shortName da API.

@@ -100,3 +100,56 @@ def test_standings_and_monte_carlo_probability_invariants() -> None:
     assert np.isclose(sum(p.prob_g4 for p in sim.projections.values()), 4.0, atol=1e-12)
     assert np.isclose(sum(p.prob_g6 for p in sim.projections.values()), 6.0, atol=1e-12)
     assert np.isclose(sum(p.prob_z4 for p in sim.projections.values()), 4.0, atol=1e-12)
+
+
+def test_compute_standings_cbf_tiebreakers_deterministic() -> None:
+    """Valida critérios determinísticos da CBF (P -> V -> SG -> GP) em empates sintéticos."""
+    # 6 clubes empatados em múltiplos critérios:
+    # A (1): 1V (1x0), 3E (0x0) -> 6 pts, 1V, SG +1, GP 1
+    # B (2): 2V (1x0, 1x0), 0E, 2D (0x3, 0x3) -> 6 pts, 2V, SG -4, GP 2 -> vence A por Vitórias
+    # C (3): 2V (2x0, 2x0), 0E, 2D (0x1, 0x1) -> 6 pts, 2V, SG +2, GP 4 -> vence B por SG
+    # D (4): 2V (3x1, 3x1), 0E, 2D (1x2, 1x2) -> 6 pts, 2V, SG +2, GP 8 -> vence C por GP
+    # E (5), F (6): adversários auxiliares
+    team_ids = [1, 2, 3, 4, 5, 6]
+    teams = {
+        tid: Team(id=tid, name=f"Clube {tid}", short_name=f"C{tid}", tla=f"C{tid}", crest="")
+        for tid in team_ids
+    }
+    dt = datetime(2026, 5, 1, 19, 0, tzinfo=UTC)
+    matches = [
+        # A (1): 6 pts, 1V, SG +1, GP 1
+        Match(1, 2026, 1, dt, "FINISHED", 1, 5, 1, 0),
+        Match(2, 2026, 2, dt, "FINISHED", 1, 6, 0, 0),
+        Match(3, 2026, 3, dt, "FINISHED", 5, 1, 0, 0),
+        Match(4, 2026, 4, dt, "FINISHED", 6, 1, 0, 0),
+        # B (2): 6 pts, 2V, SG -4, GP 2
+        Match(5, 2026, 1, dt, "FINISHED", 2, 5, 1, 0),
+        Match(6, 2026, 2, dt, "FINISHED", 2, 6, 1, 0),
+        Match(7, 2026, 3, dt, "FINISHED", 5, 2, 3, 0),
+        Match(8, 2026, 4, dt, "FINISHED", 6, 2, 3, 0),
+        # C (3): 6 pts, 2V, SG +2, GP 4
+        Match(9, 2026, 1, dt, "FINISHED", 3, 5, 2, 0),
+        Match(10, 2026, 2, dt, "FINISHED", 3, 6, 2, 0),
+        Match(11, 2026, 3, dt, "FINISHED", 5, 3, 1, 0),
+        Match(12, 2026, 4, dt, "FINISHED", 6, 3, 1, 0),
+        # D (4): 6 pts, 2V, SG +2, GP 8
+        Match(13, 2026, 1, dt, "FINISHED", 4, 5, 3, 1),
+        Match(14, 2026, 2, dt, "FINISHED", 4, 6, 3, 1),
+        Match(15, 2026, 3, dt, "FINISHED", 5, 4, 2, 1),
+        Match(16, 2026, 4, dt, "FINISHED", 6, 4, 2, 1),
+    ]
+
+    standings = compute_standings(team_ids, matches, teams)
+    # Filtra apenas os 4 clubes empatados com 6 pontos
+    tied_six = [row.team_id for row in standings if row.points == 6]
+    assert tied_six == [4, 3, 2, 1]
+
+    # Confirma paridade exata entre compute_standings e rank_cbf_vectorized
+    rows_by_id = {row.team_id: row for row in standings}
+    sub_ids = [1, 2, 3, 4]
+    pts = np.array([[rows_by_id[t].points for t in sub_ids]], dtype=np.int32)
+    wins = np.array([[rows_by_id[t].wins for t in sub_ids]], dtype=np.int32)
+    gf = np.array([[rows_by_id[t].gf for t in sub_ids]], dtype=np.int32)
+    ga = np.array([[rows_by_id[t].ga for t in sub_ids]], dtype=np.int32)
+    vec_order = [sub_ids[i] for i in rank_cbf_vectorized(pts, wins, gf, ga, rng=None)[0]]
+    assert vec_order == [4, 3, 2, 1]

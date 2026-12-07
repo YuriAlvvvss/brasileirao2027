@@ -2,11 +2,40 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import numpy as np
+
+# Dicionário opcional de normalização de nomes de exibição em PT-BR mapeado pelo ID da
+# football-data.org. Clubes ausentes deste mapa (ex.: recém-promovidos em 2027) usam
+# automaticamente o `shortName` retornado pela API.
+DEFAULT_DISPLAY_NAMES_PTBR: dict[int, str] = {
+    1766: "Atlético-MG",  # API: "Mineiro" (CA Mineiro)
+    1768: "Athletico-PR",  # API: "Paranaense" (CA Paranaense)
+    1778: "Sport",  # API: "Recife" (SC Recife)
+    1780: "Vasco",  # API: "Vasco da Gama" (CR Vasco da Gama)
+    4286: "RB Bragantino",  # API: "Bragantino" (RB Bragantino)
+    4287: "Remo",  # API: "Clube do Remo" (Clube do Remo)
+}
+
+
+def resolve_display_name(
+    team_id: int,
+    api_short_name: str | None,
+    fallback_name: str,
+    overrides: Mapping[int, str] | None = None,
+) -> str:
+    """Resolve o nome de exibição em PT-BR pelo ID do clube, com fallback ao shortName da API."""
+    table = DEFAULT_DISPLAY_NAMES_PTBR if overrides is None else overrides
+    custom = table.get(team_id)
+    if custom and custom.strip():
+        return custom.strip()
+    if api_short_name and api_short_name.strip():
+        return api_short_name.strip()
+    return fallback_name.strip()
 
 
 @dataclass(frozen=True)
@@ -84,13 +113,21 @@ def parse_utc_datetime(raw: str) -> datetime:
     return dt.astimezone(UTC)
 
 
-def parse_teams_payload(payload: dict[str, Any]) -> dict[int, Team]:
-    """Extrai metadados de clubes de /competitions/BSA/teams."""
+def parse_teams_payload(
+    payload: dict[str, Any],
+    display_name_overrides: Mapping[int, str] | None = None,
+) -> dict[int, Team]:
+    """Extrai metadados de clubes de /competitions/BSA/teams com normalização opcional PT-BR."""
     teams: dict[int, Team] = {}
     for raw in payload.get("teams", []):
         tid = int(raw["id"])
         name = str(raw.get("name") or f"Team {tid}")
-        short_name = str(raw.get("shortName") or name)
+        short_name = resolve_display_name(
+            tid,
+            raw.get("shortName"),
+            name,
+            overrides=display_name_overrides,
+        )
         tla = str(raw.get("tla") or short_name[:3].upper())
         crest = str(raw.get("crest") or "")
         teams[tid] = Team(id=tid, name=name, short_name=short_name, tla=tla, crest=crest)
@@ -101,10 +138,11 @@ def parse_matches_payload(
     payload: dict[str, Any],
     season: int,
     fallback_teams: dict[int, Team] | None = None,
+    display_name_overrides: Mapping[int, str] | None = None,
 ) -> tuple[list[Match], dict[int, Team]]:
-    """Extrai partidas da temporada regular e complementa metadados de clubes."""
+    """Extrai partidas da temporada regular, evita duplicatas por ID e complementa clubes."""
     teams: dict[int, Team] = dict(fallback_teams or {})
-    matches: list[Match] = []
+    matches_by_id: dict[int, Match] = {}
 
     for raw in payload.get("matches", []):
         stage = raw.get("stage")
@@ -123,7 +161,12 @@ def parse_matches_payload(
             sid = int(side["id"])
             if sid not in teams:
                 sname = str(side.get("name") or f"Team {sid}")
-                short = str(side.get("shortName") or sname)
+                short = resolve_display_name(
+                    sid,
+                    side.get("shortName"),
+                    sname,
+                    overrides=display_name_overrides,
+                )
                 tla = str(side.get("tla") or short[:3].upper())
                 crest = str(side.get("crest") or "")
                 teams[sid] = Team(id=sid, name=sname, short_name=short, tla=tla, crest=crest)
@@ -138,21 +181,20 @@ def parse_matches_payload(
         if matchday_raw is None:
             continue
 
-        matches.append(
-            Match(
-                id=int(raw["id"]),
-                season=season,
-                matchday=int(matchday_raw),
-                utc_date=parse_utc_datetime(str(raw["utcDate"])),
-                status=str(raw.get("status") or "SCHEDULED"),
-                home_team_id=home_id,
-                away_team_id=away_id,
-                home_goals=home_goals,
-                away_goals=away_goals,
-            )
+        match_id = int(raw["id"])
+        matches_by_id[match_id] = Match(
+            id=match_id,
+            season=season,
+            matchday=int(matchday_raw),
+            utc_date=parse_utc_datetime(str(raw["utcDate"])),
+            status=str(raw.get("status") or "SCHEDULED"),
+            home_team_id=home_id,
+            away_team_id=away_id,
+            home_goals=home_goals,
+            away_goals=away_goals,
         )
 
-    matches.sort(key=lambda m: (m.utc_date, m.matchday, m.id))
+    matches = sorted(matches_by_id.values(), key=lambda m: (m.utc_date, m.matchday, m.id))
     return matches, teams
 
 
@@ -301,7 +343,11 @@ def build_snapshot(
 
     if cutoff_date is not None:
         as_of_utc = cutoff_date.astimezone(UTC)
-        resolved_round = cutoff_round
+        resolved_round = (
+            cutoff_round
+            if cutoff_round is not None
+            else _infer_completed_round(target_matches_raw, as_of_utc)
+        )
     elif cutoff_round is not None:
         as_of_utc = resolve_cutoff_round_date(target_matches_raw, cutoff_round)
         resolved_round = cutoff_round

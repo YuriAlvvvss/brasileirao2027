@@ -149,24 +149,31 @@ def simulate_season(
 
     rng = np.random.default_rng(seed)
 
+    # Tabelas de consulta para os 64 placares (evita alocar arrays temporários por partida)
+    flat_grid = np.arange(n_cols * n_cols, dtype=np.int32)
+    hg_lut = flat_grid // n_cols
+    ag_lut = flat_grid % n_cols
+    h_win_lut = (hg_lut > ag_lut).astype(np.int32)
+    a_win_lut = (hg_lut < ag_lut).astype(np.int32)
+    draw_lut = (hg_lut == ag_lut).astype(np.int32)
+    h_pts_lut = h_win_lut * 3 + draw_lut
+    a_pts_lut = a_win_lut * 3 + draw_lut
+
     for dist in distributions:
         u = rng.random(n_simulations)
         sampled = np.searchsorted(dist.cdf, u, side="right")
         sampled = np.minimum(sampled, max_flat_idx)
-        hg = (sampled // n_cols).astype(np.int32)
-        ag = (sampled % n_cols).astype(np.int32)
 
         h = dist.home_idx
         a = dist.away_idx
 
-        h_win = (hg > ag).astype(np.int32)
-        a_win = (hg < ag).astype(np.int32)
-        draw = (hg == ag).astype(np.int32)
+        hg = hg_lut[sampled]
+        ag = ag_lut[sampled]
 
-        points[:, h] += h_win * 3 + draw
-        points[:, a] += a_win * 3 + draw
-        wins[:, h] += h_win
-        wins[:, a] += a_win
+        points[:, h] += h_pts_lut[sampled]
+        points[:, a] += a_pts_lut[sampled]
+        wins[:, h] += h_win_lut[sampled]
+        wins[:, a] += a_win_lut[sampled]
         gf[:, h] += hg
         ga[:, h] += ag
         gf[:, a] += ag

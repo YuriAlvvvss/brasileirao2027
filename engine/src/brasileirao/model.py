@@ -176,10 +176,14 @@ def _fit_dixon_coles_core(
     y = np.array([matches[i].away_goals for i in valid_indices], dtype=np.float64)
     w = weights[valid_indices] if len(valid_indices) > 0 else np.empty(0, dtype=np.float64)
 
-    mask_00 = (x == 0) & (y == 0)
-    mask_01 = (x == 0) & (y == 1)
-    mask_10 = (x == 1) & (y == 0)
-    mask_11 = (x == 1) & (y == 1)
+    idx_00 = np.flatnonzero((x == 0) & (y == 0))
+    idx_01 = np.flatnonzero((x == 0) & (y == 1))
+    idx_10 = np.flatnonzero((x == 1) & (y == 0))
+    idx_11 = np.flatnonzero((x == 1) & (y == 1))
+    has_00 = idx_00.size > 0
+    has_01 = idx_01.size > 0
+    has_10 = idx_10.size > 0
+    has_11 = idx_11.size > 0
 
     const_fact = float(np.sum(w * (gammaln(x + 1.0) + gammaln(y + 1.0)))) if len(w) > 0 else 0.0
 
@@ -193,7 +197,7 @@ def _fit_dixon_coles_core(
         # Termo de regularização L2 centrado no prior de cada clube
         diff_att = att - prior_attack
         diff_dfn = dfn - prior_defense
-        reg_loss = 0.5 * l2_penalty * float(np.sum(diff_att * diff_att + diff_dfn * diff_dfn))
+        reg_loss = 0.5 * l2_penalty * float(np.dot(diff_att, diff_att) + np.dot(diff_dfn, diff_dfn))
 
         grad = np.zeros_like(theta)
         grad[:n_teams] = l2_penalty * diff_att
@@ -208,16 +212,21 @@ def _fit_dixon_coles_core(
         mu_away = np.exp(eta_a)
 
         tau = np.ones_like(lam)
-        tau[mask_00] = 1.0 - lam[mask_00] * mu_away[mask_00] * rho
-        tau[mask_01] = 1.0 + lam[mask_01] * rho
-        tau[mask_10] = 1.0 + mu_away[mask_10] * rho
-        tau[mask_11] = 1.0 - rho
+        if has_00:
+            lm_00 = lam[idx_00] * mu_away[idx_00]
+            tau[idx_00] = 1.0 - lm_00 * rho
+        if has_01:
+            tau[idx_01] = 1.0 + lam[idx_01] * rho
+        if has_10:
+            tau[idx_10] = 1.0 + mu_away[idx_10] * rho
+        if has_11:
+            tau[idx_11] = 1.0 - rho
 
         if np.any(tau <= 1e-9):
             return 1e12, np.zeros_like(theta)
 
         ll = x * eta_h - lam + y * eta_a - mu_away + np.log(tau)
-        nll = -float(np.sum(w * ll)) + const_fact
+        nll = -float(np.dot(w, ll)) + const_fact
         loss = nll + reg_loss
 
         # Derivadas de ell_k em relação a eta_h, eta_a e rho
@@ -225,36 +234,36 @@ def _fit_dixon_coles_core(
         d_ll_eta_a = y - mu_away
         d_ll_rho = np.zeros_like(lam)
 
-        if np.any(mask_00):
-            lm_00 = lam[mask_00] * mu_away[mask_00]
-            inv_t = 1.0 / tau[mask_00]
-            d_ll_eta_h[mask_00] += (-lm_00 * rho) * inv_t
-            d_ll_eta_a[mask_00] += (-lm_00 * rho) * inv_t
-            d_ll_rho[mask_00] = -lm_00 * inv_t
+        if has_00:
+            inv_t = 1.0 / tau[idx_00]
+            term = (-lm_00 * rho) * inv_t
+            d_ll_eta_h[idx_00] += term
+            d_ll_eta_a[idx_00] += term
+            d_ll_rho[idx_00] = -lm_00 * inv_t
 
-        if np.any(mask_01):
-            inv_t = 1.0 / tau[mask_01]
-            d_ll_eta_h[mask_01] += (lam[mask_01] * rho) * inv_t
-            d_ll_rho[mask_01] = lam[mask_01] * inv_t
+        if has_01:
+            inv_t = 1.0 / tau[idx_01]
+            d_ll_eta_h[idx_01] += (lam[idx_01] * rho) * inv_t
+            d_ll_rho[idx_01] = lam[idx_01] * inv_t
 
-        if np.any(mask_10):
-            inv_t = 1.0 / tau[mask_10]
-            d_ll_eta_a[mask_10] += (mu_away[mask_10] * rho) * inv_t
-            d_ll_rho[mask_10] = mu_away[mask_10] * inv_t
+        if has_10:
+            inv_t = 1.0 / tau[idx_10]
+            d_ll_eta_a[idx_10] += (mu_away[idx_10] * rho) * inv_t
+            d_ll_rho[idx_10] = mu_away[idx_10] * inv_t
 
-        if np.any(mask_11):
-            d_ll_rho[mask_11] = -1.0 / tau[mask_11]
+        if has_11:
+            d_ll_rho[idx_11] = -1.0 / tau[idx_11]
 
         g_h = -w * d_ll_eta_h
         g_a = -w * d_ll_eta_a
         g_rho = -w * d_ll_rho
 
-        np.add.at(grad[:n_teams], h_idx, g_h)
-        np.add.at(grad[:n_teams], a_idx, g_a)
-        np.add.at(grad[n_teams : 2 * n_teams], a_idx, -g_h)
-        np.add.at(grad[n_teams : 2 * n_teams], h_idx, -g_a)
+        grad[:n_teams] += np.bincount(h_idx, weights=g_h, minlength=n_teams)
+        grad[:n_teams] += np.bincount(a_idx, weights=g_a, minlength=n_teams)
+        grad[n_teams : 2 * n_teams] -= np.bincount(a_idx, weights=g_h, minlength=n_teams)
+        grad[n_teams : 2 * n_teams] -= np.bincount(h_idx, weights=g_a, minlength=n_teams)
 
-        grad[2 * n_teams] = float(np.sum(g_h + g_a))
+        grad[2 * n_teams] = float(np.sum(g_h) + np.sum(g_a))
         grad[2 * n_teams + 1] = float(np.sum(g_h))
         grad[2 * n_teams + 2] = float(np.sum(g_rho))
 
@@ -345,15 +354,20 @@ def estimate_promoted_prior(
 def fit_dixon_coles(
     snapshot: DatasetSnapshot,
     model_config: ModelConfig,
+    *,
+    precomputed_prior: PromotedPrior | None = None,
 ) -> DixonColesModel:
     """Ajusta o Dixon-Coles em 2 estágios sobre o snapshot temporal sem vazamento."""
     # Estágio 1: prior dos 4 piores estritamente a partir da temporada anterior
-    promoted_prior = estimate_promoted_prior(
-        prior_team_ids=snapshot.prior_team_ids,
-        prior_matches=snapshot.prior_matches,
-        relegated_team_ids=snapshot.relegated_team_ids,
-        model_config=model_config,
-    )
+    if precomputed_prior is not None:
+        promoted_prior = precomputed_prior
+    else:
+        promoted_prior = estimate_promoted_prior(
+            prior_team_ids=snapshot.prior_team_ids,
+            prior_matches=snapshot.prior_matches,
+            relegated_team_ids=snapshot.relegated_team_ids,
+            model_config=model_config,
+        )
 
     # Estágio 2: ajuste conjunto na janela completa com prior empírico para os promovidos
     all_team_ids = sorted(set(snapshot.prior_team_ids) | set(snapshot.target_team_ids))

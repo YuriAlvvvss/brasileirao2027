@@ -14,7 +14,9 @@ from rich.table import Table
 
 from brasileirao.api_client import FootballDataClient
 from brasileirao.config import EngineConfig, get_api_key, load_config
+from brasileirao.export import ExportReport, export_all
 from brasileirao.ingestion import (
+    DEFAULT_DISPLAY_NAMES_PTBR,
     DatasetSnapshot,
     build_snapshot,
     parse_matches_payload,
@@ -23,6 +25,11 @@ from brasileirao.ingestion import (
 )
 from brasileirao.model import DixonColesModel, fit_dixon_coles
 from brasileirao.simulator import SimulationResult, simulate_season
+from brasileirao.validation import (
+    WalkForwardResult,
+    build_round_history,
+    run_walk_forward_validation,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -55,6 +62,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=None, help="Semente aleatória do Monte Carlo.")
     parser.add_argument("--half-life", type=float, default=None, help="Meia-vida do decaimento exponencial (dias).")
     parser.add_argument("--l2-penalty", type=float, default=None, help="Força da regularização L2.")
+    parser.add_argument("--output-dir", type=Path, default=None, help="Diretório de saída dos 4 JSONs.")
+    parser.add_argument(
+        "--no-export",
+        action="store_true",
+        help="Executa apenas o diagnóstico sem gravar os JSONs em disco.",
+    )
     parser.add_argument("--refresh", action="store_true", help="Ignora o cache local e rebaixa dados da API.")
     parser.add_argument("--offline", action="store_true", help="Usa exclusivamente o cache local sem acessar a rede.")
     return parser
@@ -89,7 +102,8 @@ def apply_cli_overrides(cfg: EngineConfig, args: argparse.Namespace) -> EngineCo
     if args.seed is not None:
         sim = replace(sim, seed=args.seed)
 
-    return replace(cfg, competition=comp, model=model, simulation=sim)
+    output_dir = args.output_dir.resolve() if args.output_dir is not None else cfg.output_dir
+    return replace(cfg, competition=comp, model=model, simulation=sim, output_dir=output_dir)
 
 
 def fetch_and_build_snapshot(
@@ -131,11 +145,22 @@ def fetch_and_build_snapshot(
             offline=offline,
         )
 
-    teams = parse_teams_payload(prior_teams_payload)
-    teams.update(parse_teams_payload(target_teams_payload))
+    overrides = {**DEFAULT_DISPLAY_NAMES_PTBR, **cfg.display_names}
+    teams = parse_teams_payload(prior_teams_payload, display_name_overrides=overrides)
+    teams.update(parse_teams_payload(target_teams_payload, display_name_overrides=overrides))
 
-    prior_matches, teams = parse_matches_payload(prior_matches_payload, comp.prior_season, teams)
-    target_matches, teams = parse_matches_payload(target_matches_payload, comp.target_season, teams)
+    prior_matches, teams = parse_matches_payload(
+        prior_matches_payload,
+        comp.prior_season,
+        teams,
+        display_name_overrides=overrides,
+    )
+    target_matches, teams = parse_matches_payload(
+        target_matches_payload,
+        comp.target_season,
+        teams,
+        display_name_overrides=overrides,
+    )
 
     cutoff_dt = parse_utc_datetime(comp.cutoff_date) if comp.cutoff_date else None
     return build_snapshot(
@@ -154,6 +179,8 @@ def render_report(
     snapshot: DatasetSnapshot,
     model: DixonColesModel,
     sim: SimulationResult,
+    validation: WalkForwardResult | None,
+    export_report: ExportReport | None,
     timings: dict[str, float],
 ) -> None:
     console.print()
@@ -249,13 +276,49 @@ def render_report(
         f"Soma G6={sum_g6:.2f}% | Soma Z4={sum_z4:.2f}% | "
         f"Erro matriz pos=(lin={row_err:.1e}, col={col_err:.1e})"
     )
-    console.print(
-        f"[bold]Tempo de execução:[/bold] "
-        f"ingestão={timings['ingest']:.2f}s | "
-        f"dixon-coles={timings['fit']:.3f}s | "
-        f"monte-carlo={timings['simulate']:.3f}s | "
-        f"total={timings['total']:.2f}s"
-    )
+
+    if validation is not None and validation.total_matches_evaluated > 0:
+        m = validation.model_summary
+        b = validation.baseline_summary
+        console.print()
+        console.print(
+            f"[bold cyan]Validação Walk-Forward ({validation.total_matches_evaluated} jogos, "
+            f"R{validation.evaluated_rounds[0]}–R{validation.evaluated_rounds[1]}, zero leakage):[/bold cyan]"
+        )
+        console.print(
+            f"  Dixon-Coles : Brier={m.brier:.4f} | Log-Loss={m.log_loss:.4f} | "
+            f"RPS={m.rps:.4f} | Acurácia={m.accuracy * 100:.1f}% | ECE={validation.ece:.4f}"
+        )
+        console.print(
+            f"  Baseline    : Brier={b.brier:.4f} | Log-Loss={b.log_loss:.4f} | "
+            f"RPS={b.rps:.4f} | Acurácia={b.accuracy * 100:.1f}%"
+        )
+        console.print(
+            f"  Skill Score : Brier={validation.skill_score_brier * 100:+.2f}% | "
+            f"Log-Loss={validation.skill_score_log_loss * 100:+.2f}%"
+        )
+
+    if export_report is not None:
+        console.print()
+        console.print(f"[bold cyan]Contratos JSON exportados em {export_report.output_dir}:[/bold cyan]")
+        for filename, size_b in export_report.sizes_bytes.items():
+            console.print(f"  - {filename:<16s} {size_b / 1024:6.2f} KB ({size_b:,} bytes)")
+
+    parts = [
+        f"ingestão={timings['ingest']:.2f}s",
+        f"dixon-coles={timings['fit']:.3f}s",
+        f"monte-carlo={timings['simulate']:.3f}s",
+    ]
+    if "validate" in timings:
+        parts.append(f"validação={timings['validate']:.2f}s")
+    if "history" in timings:
+        parts.append(f"histórico={timings['history']:.2f}s")
+    if "export" in timings:
+        parts.append(f"export={timings['export']:.3f}s")
+    parts.append(f"total={timings['total']:.2f}s")
+
+    console.print()
+    console.print(f"[bold]Tempo de execução:[/bold] {' | '.join(parts)}")
     console.print()
 
 
@@ -265,24 +328,57 @@ def main(argv: list[str] | None = None) -> int:
 
     t0 = time.perf_counter()
     cfg = apply_cli_overrides(load_config(args.config), args)
+    timings: dict[str, float] = {}
 
-    t_ingest_start = time.perf_counter()
+    t_start = time.perf_counter()
     snapshot = fetch_and_build_snapshot(cfg, refresh=args.refresh, offline=args.offline)
-    t_ingest = time.perf_counter() - t_ingest_start
+    timings["ingest"] = time.perf_counter() - t_start
 
-    t_fit_start = time.perf_counter()
+    t_start = time.perf_counter()
     model = fit_dixon_coles(snapshot, cfg.model)
-    t_fit = time.perf_counter() - t_fit_start
+    timings["fit"] = time.perf_counter() - t_start
 
-    t_sim_start = time.perf_counter()
+    t_start = time.perf_counter()
     sim = simulate_season(
         snapshot,
         model,
         n_simulations=cfg.simulation.n_simulations,
         seed=cfg.simulation.seed,
     )
-    t_sim = time.perf_counter() - t_sim_start
-    t_total = time.perf_counter() - t0
+    timings["simulate"] = time.perf_counter() - t_start
+
+    validation: WalkForwardResult | None = None
+    export_report: ExportReport | None = None
+
+    if not args.no_export:
+        t_start = time.perf_counter()
+        validation = run_walk_forward_validation(snapshot, cfg.model)
+        timings["validate"] = time.perf_counter() - t_start
+
+        t_start = time.perf_counter()
+        history = build_round_history(
+            snapshot,
+            cfg.model,
+            n_simulations=cfg.simulation.n_simulations,
+            seed=cfg.simulation.seed,
+            final_model=model,
+            final_simulation=sim,
+        )
+        timings["history"] = time.perf_counter() - t_start
+
+        t_start = time.perf_counter()
+        export_report = export_all(
+            output_dir=cfg.output_dir,
+            competition=cfg.competition.code,
+            snapshot=snapshot,
+            model=model,
+            simulation=sim,
+            history=history,
+            validation=validation,
+        )
+        timings["export"] = time.perf_counter() - t_start
+
+    timings["total"] = time.perf_counter() - t0
 
     console = Console(width=115)
     render_report(
@@ -290,7 +386,9 @@ def main(argv: list[str] | None = None) -> int:
         snapshot,
         model,
         sim,
-        timings={"ingest": t_ingest, "fit": t_fit, "simulate": t_sim, "total": t_total},
+        validation,
+        export_report,
+        timings=timings,
     )
     return 0
 

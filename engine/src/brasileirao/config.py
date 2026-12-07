@@ -54,6 +54,7 @@ class EngineConfig:
     model: ModelConfig
     simulation: SimulationConfig
     output_dir: Path
+    display_names: dict[int, str]
 
 
 def _resolve_path(base: Path, raw_path: str) -> Path:
@@ -77,6 +78,7 @@ def load_config(config_path: Path | None = None) -> EngineConfig:
     model_raw = raw.get("model", {})
     sim_raw = raw.get("simulation", {})
     out_raw = raw.get("output", {})
+    display_names_raw = raw.get("display_names", {})
 
     competition = CompetitionConfig(
         code=str(comp_raw.get("code", "BSA")),
@@ -108,6 +110,11 @@ def load_config(config_path: Path | None = None) -> EngineConfig:
     )
 
     output_dir = _resolve_path(base_dir, str(out_raw.get("dir", "../web/public/data")))
+    display_names = {
+        int(team_id): str(label).strip()
+        for team_id, label in display_names_raw.items()
+        if str(label).strip()
+    }
 
     return EngineConfig(
         competition=competition,
@@ -115,6 +122,7 @@ def load_config(config_path: Path | None = None) -> EngineConfig:
         model=model,
         simulation=simulation,
         output_dir=output_dir,
+        display_names=display_names,
     )
 
 
