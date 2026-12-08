@@ -123,7 +123,14 @@ export function SimulatorView({
   locks,
   onChangeLocks,
 }: SimulatorViewProps) {
-  const [roundFilter, setRoundFilter] = useState<RoundFilter>('all');
+  const [roundFilter, setRoundFilter] = useState<RoundFilter>(() => {
+    const regularMds = Array.from(
+      new Set(simulator.matches.filter((m) => !m.is_postponed).map((m) => m.matchday)),
+    ).sort((a, b) => a - b);
+    // Quando há muitas rodadas restantes (ex.: Rodada 0 com 38 rodadas / 380 jogos),
+    // abre diretamente na próxima rodada para manter a lista ágil sem poluir a tela.
+    return regularMds.length > 12 ? (regularMds[0] ?? 'all') : 'all';
+  });
   const [teamFilterId, setTeamFilterId] = useState<number | null>(null);
   const [onlyLocked, setOnlyLocked] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>('games');
@@ -601,7 +608,11 @@ export function SimulatorView({
             </div>
 
             {/* Filtro por rodada com destaque visual para adiado pendente */}
-            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar por rodada">
+            <div
+              className="flex max-h-24 flex-wrap items-center gap-1.5 overflow-y-auto editorial-scroll"
+              role="group"
+              aria-label="Filtrar por rodada"
+            >
               <button
                 type="button"
                 onClick={() => setRoundFilter('all')}
@@ -756,24 +767,30 @@ export function SimulatorView({
               <div className="px-5 py-12 text-center">
                 <CalendarClock className="mx-auto h-7 w-7 text-slate-300" />
                 <p className="mt-2.5 text-sm font-semibold text-slate-700">
-                  Nenhuma partida corresponde aos filtros ativos
+                  {simulator.matches.length === 0
+                    ? 'Temporada encerrada — não há jogos restantes'
+                    : 'Nenhuma partida corresponde aos filtros ativos'}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  {onlyLocked && lockStats.total === 0
-                    ? 'Trave pelo menos um jogo clicando em 1, X, 2 ou digitando um placar exato.'
-                    : 'Ajuste a rodada, o clube ou desative o filtro de travados.'}
+                  {simulator.matches.length === 0
+                    ? 'Todas as 380 partidas desta temporada já foram concluídas.'
+                    : onlyLocked && lockStats.total === 0
+                      ? 'Trave pelo menos um jogo clicando em 1, X, 2 ou digitando um placar exato.'
+                      : 'Ajuste a rodada, o clube ou desative o filtro de travados.'}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRoundFilter('all');
-                    setTeamFilterId(null);
-                    setOnlyLocked(false);
-                  }}
-                  className="mt-3.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Limpar filtros
-                </button>
+                {simulator.matches.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoundFilter('all');
+                      setTeamFilterId(null);
+                      setOnlyLocked(false);
+                    }}
+                    className="mt-3.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Limpar filtros
+                  </button>
+                )}
               </div>
             ) : (
               groupedMatches.groups.map((group) => (

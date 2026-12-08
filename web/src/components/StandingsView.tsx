@@ -107,8 +107,13 @@ function getSortValue(team: LatestTeam, key: SortKey): number | string {
 }
 
 export function StandingsView({ latest }: StandingsViewProps) {
-  const [sortKey, setSortKey] = useState<SortKey>('rank');
-  const [sortDir, setSortDir] = useState<SortDirection>('asc');
+  const isPreseason = latest.completed_matches === 0;
+  const [sortKey, setSortKey] = useState<SortKey>(() =>
+    latest.completed_matches === 0 ? 'expected_points' : 'rank',
+  );
+  const [sortDir, setSortDir] = useState<SortDirection>(() =>
+    latest.completed_matches === 0 ? 'desc' : 'asc',
+  );
   const [selectedTeamId, setSelectedTeamId] = useState<number | null>(null);
 
   const selectedTeam = useMemo(
@@ -141,12 +146,14 @@ export function StandingsView({ latest }: StandingsViewProps) {
         cmp = (va as number) - (vb as number);
       }
       if (cmp === 0) {
-        cmp = a.current.rank - b.current.rank;
+        cmp = isPreseason
+          ? a.projections.projected_rank - b.projections.projected_rank
+          : a.current.rank - b.current.rank;
       }
       return sortDir === 'asc' ? cmp : -cmp;
     });
     return copy;
-  }, [latest.teams, sortKey, sortDir]);
+  }, [latest.teams, sortKey, sortDir, isPreseason]);
 
   // Destaques editoriais no topo (derivados dinamicamente dos dados)
   const highlights = useMemo(() => {
@@ -189,6 +196,7 @@ export function StandingsView({ latest }: StandingsViewProps) {
         defense: t.ratings.defense,
         overall: t.ratings.overall,
         rank: t.current.rank,
+        projected_rank: t.projections.projected_rank,
         expected_points: t.projections.expected_points,
         zoneColor: ZONE_BAR_COLORS[getPositionZone(t.projections.projected_rank)],
       })),
@@ -220,7 +228,9 @@ export function StandingsView({ latest }: StandingsViewProps) {
     );
   };
 
-  const isDefaultRankSort = sortKey === 'rank' && sortDir === 'asc';
+  const isDefaultRankSort = isPreseason
+    ? sortKey === 'expected_points' && sortDir === 'desc'
+    : sortKey === 'rank' && sortDir === 'asc';
 
   return (
     <div className="space-y-6">
@@ -373,11 +383,14 @@ export function StandingsView({ latest }: StandingsViewProps) {
         <div className="flex flex-col gap-2 border-b border-slate-200 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div>
             <h2 className="font-serif text-lg font-bold text-slate-950">
-              Classificação atual &amp; probabilidades finais
+              {isPreseason
+                ? 'Projeção de pré-temporada & probabilidades finais'
+                : 'Classificação atual & probabilidades finais'}
             </h2>
             <p className="text-xs text-slate-500">
-              Clique em qualquer coluna para ordenar ou em um clube para ver a distribuição completa
-              do 1º ao 20º lugar.
+              {isPreseason
+                ? '0 jogos disputados — clubes ordenados por pontos esperados. Clique em qualquer coluna para ordenar ou em um clube para ver a distribuição 1º–20º.'
+                : 'Clique em qualquer coluna para ordenar ou em um clube para ver a distribuição completa do 1º ao 20º lugar.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
@@ -557,7 +570,8 @@ export function StandingsView({ latest }: StandingsViewProps) {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {sortedTeams.map((team, rowIndex) => {
-                const zone = getPositionZone(team.current.rank);
+                const displayRank = isPreseason ? team.projections.projected_rank : team.current.rank;
+                const zone = getPositionZone(displayRank);
                 const zoneAccent =
                   zone === 'title'
                     ? 'bg-amber-500'
@@ -596,7 +610,15 @@ export function StandingsView({ latest }: StandingsViewProps) {
                           aria-hidden="true"
                           className={`absolute -left-3 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r ${zoneAccent}`}
                         />
-                        <span>{team.current.rank}</span>
+                        <span
+                          title={
+                            isPreseason
+                              ? 'Posição projetada na pré-temporada (0 jogos disputados)'
+                              : undefined
+                          }
+                        >
+                          {displayRank}
+                        </span>
                       </div>
                     </td>
 
@@ -862,7 +884,9 @@ export function StandingsView({ latest }: StandingsViewProps) {
                     <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs shadow-lg">
                       <div className="font-bold text-slate-950">
                         {pt.short_name}{' '}
-                        <span className="font-normal text-slate-500">({pt.rank}º atual)</span>
+                        <span className="font-normal text-slate-500">
+                          ({isPreseason ? `${pt.projected_rank}º proj.` : `${pt.rank}º atual`})
+                        </span>
                       </div>
                       <div className="mt-1 space-y-0.5 tabular-nums text-[11px]">
                         <div className="flex justify-between gap-4">

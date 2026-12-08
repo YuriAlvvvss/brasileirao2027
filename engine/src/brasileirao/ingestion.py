@@ -356,7 +356,8 @@ def build_snapshot(
         if finished_target:
             as_of_utc = max(m.utc_date for m in finished_target) + timedelta(seconds=1)
         else:
-            as_of_utc = datetime.now(UTC)
+            # Pré-temporada (Rodada 0, 0 jogos concluídos): âncora determinística 1h antes da estreia
+            as_of_utc = resolve_cutoff_round_date(target_matches_raw, 0)
         resolved_round = _infer_completed_round(target_matches_raw, as_of_utc)
 
     # Temporada anterior: apenas jogos concluídos estritamente até as_of_utc

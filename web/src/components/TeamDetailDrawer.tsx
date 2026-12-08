@@ -168,7 +168,10 @@ export function TeamDetailDrawer({
                 )}
               </div>
               <p className="mt-0.5 truncate text-xs text-slate-500">
-                {team.name} · <span className="tabular-nums font-medium text-slate-700">{current.rank}º atual</span>{' '}
+                {team.name} ·{' '}
+                <span className="tabular-nums font-medium text-slate-700">
+                  {current.played === 0 ? 'Pré-temporada' : `${current.rank}º atual`}
+                </span>{' '}
                 · <span className="tabular-nums font-medium text-slate-700">{projections.projected_rank}º projetado</span>
               </p>
             </div>

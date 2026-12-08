@@ -1,0 +1,266 @@
+name: Update Model & Data
+
+on:
+  schedule:
+    # Segundas e quintas às 09:00 UTC (06:00 BRT) — manhãs pós-rodada do Brasileirão
+    - cron: '0 9 * * 1,4'
+  workflow_dispatch:
+    inputs:
+      prior_season:
+        description: 'Temporada anterior de apoio (opcional; padrão: engine/config.toml)'
+        required: false
+        type: string
+        default: ''
+      target_season:
+        description: 'Temporada-alvo (opcional; padrão: engine/config.toml)'
+        required: false
+        type: string
+        default: ''
+      cutoff_round:
+        description: 'Rodada de corte (ex.: 0, 30 ou "none" para modo ao vivo; padrão: engine/config.toml)'
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: 'Testar pipeline e portões de qualidade sem commitar nem publicar'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: update-model-main
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update Projections & Quality Gates
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      pushed: ${{ steps.commit.outputs.pushed }}
+      commit_sha: ${{ steps.commit.outputs.commit_sha }}
+
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Verify FOOTBALL_DATA_API_KEY secret
+        shell: bash
+        env:
+          FOOTBALL_DATA_API_KEY: ${{ secrets.FOOTBALL_DATA_API_KEY }}
+        run: |
+          if [ -z "$FOOTBALL_DATA_API_KEY" ]; then
+            echo "::error::Secret FOOTBALL_DATA_API_KEY não configurado em Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: 'engine/uv.lock'
+
+      - name: Install Python dependencies
+        working-directory: engine
+        run: uv sync --locked
+
+      - name: Run Dixon-Coles & Monte Carlo pipeline
+        working-directory: engine
+        shell: bash
+        env:
+          FOOTBALL_DATA_API_KEY: ${{ secrets.FOOTBALL_DATA_API_KEY }}
+          INPUT_PRIOR_SEASON: ${{ inputs.prior_season }}
+          INPUT_TARGET_SEASON: ${{ inputs.target_season }}
+          INPUT_CUTOFF_ROUND: ${{ inputs.cutoff_round }}
+        run: |
+          ARGS=(--refresh)
+
+          if [ -n "$INPUT_PRIOR_SEASON" ]; then
+            if [[ ! "$INPUT_PRIOR_SEASON" =~ ^[0-9]{4}$ ]]; then
+              echo "::error::prior_season inválido: '$INPUT_PRIOR_SEASON' (esperado ano com 4 dígitos)."
+              exit 1
+            fi
+            ARGS+=(--prior-season "$INPUT_PRIOR_SEASON")
+          fi
+
+          if [ -n "$INPUT_TARGET_SEASON" ]; then
+            if [[ ! "$INPUT_TARGET_SEASON" =~ ^[0-9]{4}$ ]]; then
+              echo "::error::target_season inválido: '$INPUT_TARGET_SEASON' (esperado ano com 4 dígitos)."
+              exit 1
+            fi
+            ARGS+=(--target-season "$INPUT_TARGET_SEASON")
+          fi
+
+          if [ -n "$INPUT_CUTOFF_ROUND" ]; then
+            NORMALIZED_CUTOFF="${INPUT_CUTOFF_ROUND,,}"
+            if [ "$NORMALIZED_CUTOFF" = "none" ] || [ "$NORMALIZED_CUTOFF" = "live" ]; then
+              ARGS+=(--no-cutoff)
+            elif [[ "$INPUT_CUTOFF_ROUND" =~ ^[0-9]+$ ]]; then
+              ARGS+=(--cutoff-round "$INPUT_CUTOFF_ROUND")
+            else
+              echo "::error::cutoff_round inválido: '$INPUT_CUTOFF_ROUND' (use inteiro >= 0 ou 'none')."
+              exit 1
+            fi
+          fi
+
+          echo "Executando: uv run brasileirao ${ARGS[*]}"
+          uv run brasileirao "${ARGS[@]}"
+
+      - name: Quality Gate · Engine (pytest + contratos Pydantic)
+        working-directory: engine
+        run: uv run pytest
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'web/package-lock.json'
+
+      - name: Install npm dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Quality Gate · Web (Vitest)
+        working-directory: web
+        run: npm test
+
+      - name: Quality Gate · Web (Typecheck)
+        working-directory: web
+        run: npm run typecheck
+
+      - name: Quality Gate · Web (Production Build)
+        working-directory: web
+        shell: bash
+        run: |
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          VITE_BASE_PATH="/${REPO_NAME}/" npm run build
+
+      - name: Check for semantic data diff (ignoring volatile generated_at)
+        id: diff
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          files = [
+              "web/public/data/latest.json",
+              "web/public/data/simulator.json",
+              "web/public/data/history.json",
+              "web/public/data/validation.json",
+          ]
+
+          def strip_volatile(obj: dict) -> dict:
+              cleaned = dict(obj)
+              cleaned.pop("generated_at", None)
+              return cleaned
+
+          changed: list[str] = []
+          for rel in files:
+              disk_path = Path(rel)
+              if not disk_path.exists():
+                  raise SystemExit(f"Arquivo esperado ausente após pipeline: {rel}")
+              new_data = json.loads(disk_path.read_text(encoding="utf-8"))
+
+              proc = subprocess.run(
+                  ["git", "show", f"HEAD:{rel}"],
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+              if proc.returncode != 0:
+                  changed.append(rel)
+                  continue
+
+              old_data = json.loads(proc.stdout)
+              if strip_volatile(old_data) != strip_volatile(new_data):
+                  changed.append(rel)
+
+          latest = json.loads(Path("web/public/data/latest.json").read_text(encoding="utf-8"))
+          season = latest["target_season"]
+          cutoff = latest["cutoff_round"]
+          completed = latest["completed_matches"]
+          total = completed + latest["remaining_matches"]
+          summary = f"BSA {season} R{cutoff} ({completed}/{total} jogos)"
+
+          gh_out = Path(os.environ["GITHUB_OUTPUT"])
+          with gh_out.open("a", encoding="utf-8") as fh:
+              fh.write(f"has_changes={'true' if changed else 'false'}\n")
+              fh.write(f"changed_files={','.join(changed)}\n")
+              fh.write(f"commit_summary={summary}\n")
+
+          if changed:
+              print(f"Alterações reais detectadas em: {', '.join(changed)}")
+          else:
+              print("Nenhuma alteração real nos dados (apenas timestamp generated_at).")
+          PY
+
+      - name: Commit and push updated JSON contracts
+        id: commit
+        shell: bash
+        env:
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          HAS_CHANGES: ${{ steps.diff.outputs.has_changes }}
+          CHANGED_FILES: ${{ steps.diff.outputs.changed_files }}
+          COMMIT_SUMMARY: ${{ steps.diff.outputs.commit_summary }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Modo dry_run ativo (has_changes=${HAS_CHANGES}, resumo='${COMMIT_SUMMARY}')."
+            echo "Arquivos alterados detectados: ${CHANGED_FILES:-nenhum}"
+            git checkout -- web/public/data/
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            echo "commit_sha=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$HAS_CHANGES" != "true" ]; then
+            echo "Sem diff real nos JSONs. Restaurando timestamps e ignorando commit."
+            git checkout -- web/public/data/
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            echo "commit_sha=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add \
+            web/public/data/latest.json \
+            web/public/data/simulator.json \
+            web/public/data/history.json \
+            web/public/data/validation.json
+
+          if git diff --cached --quiet; then
+            echo "Nenhum diff staged após git add."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            echo "commit_sha=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git commit -m "chore(data): atualiza projeções ${COMMIT_SUMMARY}"
+          git push origin HEAD:main
+
+          NEW_SHA="$(git rev-parse HEAD)"
+          echo "Commit publicado em main: ${NEW_SHA}"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=${NEW_SHA}" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy Updated Web (GitHub Pages)
+    needs: update
+    if: ${{ needs.update.outputs.pushed == 'true' }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy_web.yml
+    with:
+      ref: ${{ needs.update.outputs.commit_sha }}
