@@ -1,50 +1,106 @@
 # Brasileirão Probabilístico · Série A
 
-Aplicação de jornalismo de dados esportivo e modelagem probabilística automatizada para o **Campeonato Brasileiro da Série A (BSA)**, construída para operar com **custo zero de infraestrutura** via **GitHub Actions + GitHub Pages** (sem servidor ou banco de dados pago).
+**Motor estatístico Dixon-Coles, validação walk-forward sem vazamento e simulador Monte Carlo interativo no navegador para o Campeonato Brasileiro da Série A — rodando 100% a custo zero.**
 
-> **Estado atual (vitrine de demonstração):** janela móvel `2025 + 2026` com corte histórico na **Rodada 30 de 2026** (299 jogos concluídos, 81 restantes — incluindo 1 jogo adiado pendente — e backtest walk-forward completo). Pronta para a virada ao vivo do **Brasileirão 2027** a partir da Rodada 0 (pré-temporada) editando apenas `engine/config.toml`.
+[![CI](https://github.com/YuriAlvvvss/brasileirao2027/actions/workflows/ci.yml/badge.svg)](https://github.com/YuriAlvvvss/brasileirao2027/actions/workflows/ci.yml)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](engine/pyproject.toml)
+[![React 18 · TypeScript](https://img.shields.io/badge/React%2018-TypeScript-3178C6?logo=react&logoColor=white)](web/package.json)
+[![Vite 6](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)](web/vite.config.ts)
+[![Vercel](https://img.shields.io/badge/Deploy-Vercel-000000?logo=vercel&logoColor=white)](web/vercel.json)
+
+> **Demo online (Vercel):** `https://<seu-projeto>.vercel.app` *(atualize com a URL pública após conectar o repositório na Vercel)*
+>
+> **Vitrine atual:** janela móvel `2025 + 2026` com corte histórico na **Rodada 30 de 2026** (`299` jogos concluídos, `81` restantes — incluindo `1` jogo adiado pendente — e backtest walk-forward completo). Pronta para a virada ao vivo do **Brasileirão 2027** a partir da Rodada 0 (pré-temporada) editando apenas `engine/config.toml`.
+
+<!--
+  Espaço reservado para captura de tela da interface após o deploy na Vercel.
+  Salve o print em docs/preview.png e substitua o comentário abaixo por:
+
+  ![Interface do Brasileirão Probabilístico](docs/preview.png)
+-->
 
 ---
 
-## Arquitetura de Custo Zero
+## Visão Geral & Diferenciais
 
-```text
-football-data.org (API v4)
-        │
-        ▼  GitHub Actions: update_model.yml (Seg/Qui 09:00 UTC · 06:00 BRT)
-┌───────────────────────────────────────────────────────────────────────┐
-│  /engine (Python 3.12 + uv)                                           │
-│  Ingestão sem leakage → Dixon-Coles 2 estágios → Monte Carlo (NumPy)  │
-│  → Backtest walk-forward → Validação Pydantic dos 4 JSONs             │
-└───────────────────────────────┬───────────────────────────────────────┘
-                                │ Portão de qualidade obrigatório:
-                                │ pytest + vitest + typecheck + build
-                                ▼ (somente se houver diff real nos dados)
-                   web/public/data/*.json
-       (latest.json · simulator.json · history.json · validation.json)
-                                │
-                                ▼  workflow_call → deploy_web.yml
-                 GitHub Pages (site estático)
-       React + TypeScript + Vite + Tailwind + Web Worker (CRN)
+Tabelas de classificação tradicionais mostram apenas o passado. Este projeto aplica modelagem estatística de futebol e engenharia de dados automatizada para responder, com probabilidades auditáveis e calibradas, às principais perguntas do campeonato: **quem leva o título, quem briga por Libertadores (G4/G6) e quem corre risco real de rebaixamento (Z4)**.
+
+### As 4 Visões da Aplicação
+
+1. **Classificação (`StandingsView`):** tabela editorial ordenável combinando campanha atual, ratings de ataque e defesa, pontuação esperada (`P10–P90`), probabilidades de **Título**, **G4**, **G6** e **Z4**, gráfico de dispersão *Ataque × Defesa* e painel lateral por clube com distribuição completa do 1º ao 20º lugar e probabilidades do próximo confronto.
+2. **Simulador "E se?" (`SimulatorView`):** permite travar resultados (`1`/`X`/`2`) ou placares exatos em qualquer partida restante (incluindo jogos adiados) e re-executar **10.000 temporadas Monte Carlo** em tempo real dentro de um **Web Worker** dedicado (~58 ms na Rodada 30), exibindo deltas limpos em pontos percentuais (`pp`) sem ruído estatístico em clubes não afetados.
+3. **Evolução (`HistoryView`):** trajetória rodada a rodada (da pré-temporada `R0` até a rodada mais recente) de Título, G4, G6, Z4 e Pontos Esperados, com presets editoriais (*Título*, *G4*, *Z4*, *Top 6* e *Recém-promovidos*) e comparação livre entre clubes.
+4. **Validação (`ValidationView`):** painel de transparência científica com backtest *walk-forward* sem vazamento temporal, comparando o modelo a um baseline histórico via **RPS**, **Brier Score**, **Log-Loss**, **Acurácia**, **ECE**, curva de calibração (*reliability diagram*) e erro acumulado por rodada.
+
+### Por que Roda a Custo Zero
+
+- **Zero backend e zero banco de dados:** todo o pipeline pesado (ingestão, estimação `L-BFGS-B`, simulações e backtest) roda gratuitamente no **GitHub Actions** duas vezes por semana e publica apenas **4 contratos JSON estáticos** (~120 KB no total).
+- **Escalabilidade cliente-side:** o frontend estático é entregue globalmente pela CDN gratuita da **Vercel**, enquanto as 10.000 simulações interativas do *"E se?"* executam localmente no navegador do visitante via Web Worker — custo zero por acesso e latência de dezenas de milissegundos.
+- **Publicação protegida por Quality Gate:** nenhum dado é commitado ou publicado sem passar integralmente por `pytest` (incluindo contratos Pydantic), `vitest`, `typecheck` e `vite build`, com diff semântico que evita commits vazios quando apenas o timestamp muda.
+
+---
+
+## Arquitetura
+
+```mermaid
+flowchart TD
+    API["football-data.org · API v4"] --> GHA["GitHub Actions · update_model.yml (Seg/Qui 06:00 BRT)"]
+
+    subgraph Engine["Motor Estatístico (/engine · Python 3.12 + uv)"]
+        ING["Ingestão sem vazamento temporal · as_of_utc"]
+        DC["Dixon-Coles 2 Estágios · Decaimento Exponencial + Prior L2"]
+        MC["Monte Carlo 10.000 cenários · Critérios oficiais CBF"]
+        WF["Backtest Walk-Forward · Validação Pydantic"]
+        ING --> DC --> MC --> WF
+    end
+
+    GHA --> ING
+    WF --> QG["Quality Gate · pytest + vitest + typecheck + build"]
+    QG --> DIFF{"Diff semântico nos JSONs?"}
+    DIFF -- "Não / dry_run" --> SKIP["Restaura timestamps e encerra sem commit"]
+    DIFF -- "Sim" --> JSON["Commit & Push · 4 JSONs em web/public/data/"]
+    JSON --> HOOK["Vercel Deploy Hook · POST condicional"]
+    HOOK --> VERCEL["Vercel CDN · Build Vite + Cache-Control /data/*.json"]
+    VERCEL --> APP["Navegador · React + TypeScript + Web Worker CRN (~58 ms)"]
 ```
 
-- **Sem backend:** todo o processamento pesado ocorre gratuitamente no GitHub Actions pós-rodada e publica 4 contratos JSON compactos no repositório.
-- **Simulador interativo no navegador:** a aba **Simulador "E se?"** executa **10.000 simulações Monte Carlo** diretamente na máquina do visitante usando um **Web Worker** dedicado (~50–70 ms na Rodada 30), sem chamadas de API nem custo por acesso.
-- **Compatível com qualquer host estático:** além do GitHub Pages já automatizado, a pasta `web/` pode ser conectada diretamente à **Vercel** ou **Cloudflare Pages** (Root Directory: `web`, Build Command: `npm run build`, Output Directory: `dist`).
+### Contratos de Dados Estáticos (`web/public/data/`)
+
+| Arquivo | Tamanho (R30) | Responsabilidade |
+| :--- | :---: | :--- |
+| `latest.json` | ~17 KB | Classificação atual, ratings de ataque/defesa, projeções (`P10`/`P50`/`P90`, Título/G4/G6/Z4), distribuição 1º–20º e próximo jogo |
+| `simulator.json` | ~56 KB | Matrizes de placares $8 \times 8$ pré-calculadas para todos os jogos pendentes, alimentando o Web Worker do Simulador "E se?" |
+| `history.json` | ~39 KB | Séries históricas rodada a rodada (`R0` até o corte atual) de probabilidades, pontos esperados e ratings por clube |
+| `validation.json` | ~8 KB | Métricas do backtest walk-forward (RPS, Brier, Log-Loss, Acurácia, ECE), curva de calibração e evolução por rodada |
 
 ---
 
-## Metodologia Resumida
+## Metodologia Estatística & Validação
 
-1. **Modelo Poisson com ajuste de Dixon-Coles:** estima forças ofensivas ($\alpha_t$), solidez defensiva ($\beta_t$), intercepto global ($\mu$), fator de mando de campo ($\gamma$) e o parâmetro de correlação de placares baixos ($\rho \in [-0{,}25,\, 0{,}25]$) para $0\times 0$, $1\times 0$, $0\times 1$ e $1\times 1$, otimizado via `L-BFGS-B` com gradiente analítico exato.
-2. **Decaimento temporal exponencial:** cada partida concluída recebe peso $w_k = \exp\!\left(-\frac{\ln 2}{H}\,\Delta t_k\right)$ com meia-vida padrão $H = 180$ dias, valorizando a fase recente sem descartar o histórico da temporada anterior.
-3. **Cold start em 2 estágios para recém-promovidos:**
-   - *Estágio 1:* ajusta o modelo estritamente sobre a temporada anterior e calcula a força média dos 4 clubes rebaixados (Z4).
-   - *Estágio 2:* aplica regularização L2 centrada nesse prior empírico para os 4 recém-promovidos da Série B (e em `0` para os demais). Na **Rodada 0**, os promovidos largam exatamente no prior do Z4; ao longo da temporada, os dados em campo superam gradualmente o prior sem saltos artificiais.
-4. **Corte temporal resistente a jogos adiados (`as_of_utc`):** separa jogos concluídos e pendentes estritamente por timestamp UTC (identificando o bloco principal de cada rodada via mediana $\pm 4$ dias) e mascara placares futuros, impedindo vazamento temporal.
-5. **Simulação Monte Carlo sob critérios oficiais da CBF:** 10.000 cenários em matriz de placares $8 \times 8$ ($G_{\max} = 7$), ordenados rigorosamente por **Pontos (P) → Vitórias (V) → Saldo de Gols (SG) → Gols Pró (GP)**, com desempate residual uniforme sem viés alfabético.
-6. **Backtest walk-forward sem vazamento:** cada dia civil de jogos (fuso `UTC-3` / Brasília) é previsto por um modelo retreinado exclusivamente com partidas de dias anteriores e comparado a um baseline ingênuo expansivo via **Brier Score**, **Log-Loss**, **RPS**, **Acurácia** e **ECE** (curva de calibração).
-7. **Common Random Numbers (CRN) + CDFs condicionais no Web Worker:** o simulador "E se?" usa `xoshiro128**` avançando exatamente 1 passo por `(simulação, partida)` (travada ou não) e pré-calcula 4 CDFs por jogo (`livre`, `1`, `X`, `2`). Assim, travar um resultado (`1`/`X`/`2`) sorteia placares condicionais realistas (preservando saldo e gols pró nos critérios da CBF) e os deltas exibidos (`pp`) têm ruído Monte Carlo zero sobre clubes não afetados.
+### Pipeline de Modelagem e Simulação
+
+1. **Modelo Poisson Bivariado de Dixon-Coles:** estima forças de ataque ($\alpha_t$), solidez defensiva ($\beta_t$), intercepto global ($\mu$), vantagem de mando de campo ($\gamma$) e correlação de placares baixos ($\rho \in [-0{,}25,\, 0{,}25]$) ajustando $0\times 0$, $1\times 0$, $0\times 1$ e $1\times 1$. A otimização usa `L-BFGS-B` com gradiente analítico exato (na R30/2026: $\mu = 0{,}0787$, $\gamma = 0{,}3359$, $\rho = -0{,}0984$).
+2. **Decaimento exponencial por data real:** cada partida concluída recebe peso $w_k = \exp\!\left(-\frac{\ln 2}{H}\,\Delta t_k\right)$ com meia-vida $H = 180$ dias calculada sobre o intervalo exato até `as_of_utc`. Um corte temporal resistente a jogos adiados (mediana da rodada $\pm 4$ dias) mascara qualquer placar futuro, garantindo **zero leakage**.
+3. **Cold start em 2 estágios com regularização L2:**
+   - *Estágio 1:* ajusta o modelo exclusivamente na temporada anterior e extrai a força média dos 4 clubes rebaixados (Z4 — em 2026: $\alpha_{\text{prior}} = -0{,}2613$, $\beta_{\text{prior}} = -0{,}2055$).
+   - *Estágio 2:* aplica penalização L2 ($\lambda = 2{,}0$) centrada nesse prior empírico para os 4 recém-promovidos da Série B (e em `0` para os demais). Na Rodada 0 os promovidos largam no patamar do Z4 e convergem suavemente conforme acumulam partidas em campo.
+4. **Simulação Monte Carlo sob critérios oficiais da CBF:** sorteia **10.000 temporadas** a partir da matriz normalizada de placares $8 \times 8$ ($G_{\max} = 7$), ordenando rigorosamente por **Pontos (P) → Vitórias (V) → Saldo de Gols (SG) → Gols Pró (GP)**, com desempate residual uniforme sem viés alfabético.
+5. **Common Random Numbers (CRN) + CDFs condicionais no Web Worker:** o motor TypeScript no navegador utiliza `xoshiro128**` avançando exatamente 1 passo por `(simulação, partida)` — travada ou não — e pré-computa 4 CDFs por confronto (`livre`, `1`, `X`, `2`) aceleradas por busca guiada em 64 faixas sobre `Float64Array`/`Int32Array`. Travar um resultado (`1`/`X`/`2`) amostra placares condicionais realistas (preservando SG e GP nos critérios CBF), zera o ruído Monte Carlo sobre clubes não afetados e completa 10.000 simulações em **~58 ms** na Rodada 30.
+
+### Resultados do Backtest Walk-Forward (Brasileirão 2026 · R1–R30)
+
+Cada dia civil de jogos (agrupado no fuso `UTC-3` / Brasília para evitar vazamento entre partidas da mesma noite) é previsto por um modelo retreinado exclusivamente com resultados de dias anteriores e comparado a um baseline expansivo baseado nas frequências históricas de Mandante/Empate/Visitante (`299` partidas avaliadas):
+
+| Métrica | Modelo Dixon-Coles | Baseline Histórico | Ganho / Skill |
+| :--- | :---: | :---: | :---: |
+| **RPS** *(menor é melhor)* | **0,2050** | 0,2175 | **+5,75%** |
+| **Brier Score** *(menor é melhor)* | **0,6172** | 0,6377 | **+3,21%** |
+| **Log-Loss** *(menor é melhor)* | **1,0250** | 1,0572 | **+3,05%** |
+| **Acurácia (1X2)** *(maior é melhor)* | **51,17%** | 47,49% | **+3,68 pp** |
+| **ECE (Calibração)** *(menor é melhor)* | **0,0260** *(2,60%)* | — | Bem calibrado |
+
+- **Calibração por desfecho (Previsto vs. Observado):** Mandante `48,5%` vs. `47,5%` · Empate `24,6%` vs. `28,1%` · Visitante `26,9%` vs. `24,4%`.
+- **Performance no navegador:** **~58 ms** para simular 10.000 cenários completos (81 jogos restantes na R30) no Web Worker, mantendo a interface responsiva a 60 fps.
 
 ---
 
@@ -53,18 +109,19 @@ football-data.org (API v4)
 ```text
 brasileirao2027/
 ├── .github/workflows/
-│   ├── ci.yml                # Validação em PRs e pushes na main (ruff, pytest, vitest, typecheck, build)
-│   ├── update_model.yml      # Atualização automática pós-rodada + portões de qualidade + commit/deploy
-│   └── deploy_web.yml        # Build e publicação estática no GitHub Pages (push, workflow_call e manual)
-├── engine/                   # Pipeline Python 3.12 (uv)
-│   ├── config.toml           # Temporadas, corte padrão e hiperparâmetros
-│   ├── .env.example          # Template de variável local (nunca versionar .env)
-│   ├── src/brasileirao/      # Cliente API, ingestão, Dixon-Coles, Monte Carlo, validação e exportação
-│   └── tests/                # Suíte Pytest (regras CBF, corte, modelo, zero leakage, contratos Pydantic)
-├── web/                      # Aplicação estática React + TypeScript + Vite + Tailwind
-│   ├── public/data/          # Contratos JSON gerados pelo engine (latest, simulator, history, validation)
-│   └── src/                  # Componentes, núcleo Monte Carlo TS, Web Worker e testes Vitest
-├── SPEC.md                   # Especificação técnica completa
+│   ├── ci.yml                # CI em push/PR na main (ruff, pytest, vitest, typecheck, build)
+│   └── update_model.yml      # Cron Seg/Qui + Quality Gate + diff semântico + Vercel Deploy Hook
+├── engine/                   # Pipeline estatístico Python 3.12 (uv)
+│   ├── config.toml           # Temporadas, corte padrão, hiperparâmetros e overrides de nomes
+│   ├── .env.example          # Template da chave da API (nunca versionar .env)
+│   ├── src/brasileirao/      # Cliente API, ingestão, Dixon-Coles, Monte Carlo, validação e export
+│   └── tests/                # Pytest (regras CBF, corte, modelo, zero leakage, contratos Pydantic)
+├── web/                      # Frontend estático React 18 + TypeScript + Vite 6 + Tailwind v4
+│   ├── vercel.json           # Política de Cache-Control para /data/*.json na Vercel
+│   ├── vite.config.ts        # Build com base "/" por padrão e code-splitting por vendor
+│   ├── public/data/          # 4 contratos JSON versionados (latest, simulator, history, validation)
+│   └── src/                  # 4 visões, núcleo Monte Carlo TS (CRN), Web Worker e testes Vitest
+├── SPEC.md                   # Especificação técnica e matemática completa
 └── README.md
 ```
 
@@ -73,28 +130,29 @@ brasileirao2027/
 ## Como Rodar Localmente
 
 ### Pré-requisitos
+
 - **Python 3.12+** e **[uv](https://docs.astral.sh/uv/)**
-- **Node.js 20+** (recomendado **22 LTS**) e **npm**
-- Chave gratuita da API v4 da [football-data.org](https://www.football-data.org/) *(necessária apenas para baixar dados atualizados; para rodar com os JSONs já versionados ou cache local, não é obrigatória)*
+- **Node.js 22 LTS** (ou 20+) e **npm**
+- Chave gratuita da API v4 da [football-data.org](https://www.football-data.org/) *(opcional para rodar apenas o frontend ou reexecutar em modo `--offline` com cache local)*
 
 ### 1. Pipeline Python (`/engine`)
 
 ```bash
 cd engine
 
-# 1. Instalar dependências fixadas no uv.lock
+# Instalar dependências exatas do uv.lock
 uv sync --locked
 
-# 2. (Opcional para consultas online) Configurar chave local da API
+# (Opcional para atualizar dados online) Configurar chave local da API
 cp .env.example .env
-# Edite engine/.env e preencha: FOOTBALL_DATA_API_KEY=sua_chave_aqui
+# Preencha em engine/.env: FOOTBALL_DATA_API_KEY=sua_chave_aqui
 
-# 3. Executar o pipeline respeitando engine/config.toml
-uv run brasileirao              # usa cache local dentro do TTL ou baixa da API
+# Executar o pipeline conforme engine/config.toml
+uv run brasileirao              # usa cache local dentro do TTL ou consulta a API
 uv run brasileirao --refresh    # força atualização completa na API
 uv run brasileirao --offline    # 100% determinístico usando apenas engine/cache/
 
-# Overrides úteis via CLI (sem alterar engine/config.toml):
+# Overrides pontuais via CLI (sem alterar engine/config.toml)
 uv run brasileirao --prior-season 2026 --target-season 2027 --no-cutoff --no-export
 uv run brasileirao --cutoff-round 0 --no-export
 ```
@@ -104,100 +162,78 @@ uv run brasileirao --cutoff-round 0 --no-export
 ```bash
 cd web
 
-# 1. Instalar dependências exatas do package-lock.json
+# Instalar dependências fixadas no package-lock.json
 npm ci
 
-# 2. Subir servidor de desenvolvimento (consome web/public/data/*.json)
+# Iniciar servidor de desenvolvimento (consome web/public/data/*.json)
 npm run dev
 ```
 
-### 3. Comandos de Verificação e Testes
+### 3. Suíte de Testes, Lint e Build de Produção
 
 ```bash
-# Engine (a partir de /engine)
-uv run ruff check src tests
-uv run pytest
+# Engine (a partir da raiz ou de /engine)
+uv --directory engine run ruff check src tests
+uv --directory engine run pytest
 
-# Web (a partir de /web)
-npm test
-npm run typecheck
-VITE_BASE_PATH=/brasileirao2027/ npm run build
+# Web (a partir da raiz)
+npm --prefix web test
+npm --prefix web run typecheck
+VITE_BASE_PATH=/ npm --prefix web run build
 ```
 
-> **Windows (PowerShell):** caso a política de execução bloqueie `npm.ps1`, substitua `npm` por `npm.cmd` (ex.: `npm.cmd test`, `npm.cmd run typecheck`, `npm.cmd run build`).
+> **Windows (PowerShell):** caso a política de execução bloqueie `npm.ps1`, use `npm.cmd`; para definir a variável de ambiente antes do build, execute `$env:VITE_BASE_PATH="/"; npm.cmd --prefix web run build`.
 
 ---
 
-## Configuração no GitHub após o `git push`
+## Deploy na Vercel & Automação
 
-A automação foi desenhada para exigir apenas **3 passos manuais no painel do GitHub**:
+### 1. Conectar o Projeto na Vercel (Plano Gratuito)
 
-### Passo 1 — Adicionar o Secret `FOOTBALL_DATA_API_KEY`
-1. No repositório no GitHub, acesse **Settings → Secrets and variables → Actions**.
-2. Clique em **New repository secret**.
-3. Preencha:
-   - **Name:** `FOOTBALL_DATA_API_KEY`
-   - **Secret:** sua chave da API v4 da `football-data.org`
-4. Clique em **Add secret**.
+1. Acesse [vercel.com/new](https://vercel.com/new) e importe este repositório do GitHub.
+2. Configure o projeto com os parâmetros abaixo:
+   - **Root Directory:** `web`
+   - **Framework Preset:** `Vite` *(detectado automaticamente)*
+   - **Build Command:** `npm run build`
+   - **Output Directory:** `dist`
+   - **Environment Variable:** `VITE_BASE_PATH` = `/` *(também é o valor padrão em `web/vite.config.ts`)*
+3. Clique em **Deploy**. O arquivo `web/vercel.json` já aplica `Cache-Control: public, max-age=60, s-maxage=300, stale-while-revalidate=600` sobre `/data/*.json` para que atualizações pós-rodada cheguem rapidamente aos visitantes mantendo alta velocidade na CDN.
 
-### Passo 2 — Habilitar o GitHub Pages via GitHub Actions
-1. Acesse **Settings → Pages**.
-2. Em **Build and deployment → Source**, selecione **GitHub Actions** (não *Deploy from a branch*).
-3. A URL pública ficará em `https://<seu-usuario>.github.io/<nome-do-repositorio>/` (ex.: `https://yurialvvvss.github.io/brasileirao2027/`).
+### 2. Configurar Secrets no GitHub Actions
 
-### Passo 3 — Verificar permissões de escrita dos workflows
-1. Acesse **Settings → Actions → General**.
-2. Em **Workflow permissions**, confirme que o repositório permite permissões de escrita (`Read and write permissions` ou a concessão explícita declarada nos YAMLs via `permissions: contents: write`, `pages: write`, `id-token: write`).
-3. Para fazer o primeiro deploy imediato (se o push inicial ocorreu antes de ativar o Pages), vá em **Actions → Deploy Web (GitHub Pages) → Run workflow** na branch `main`.
+Em **Settings → Secrets and variables → Actions → New repository secret**:
 
-### Como os 3 workflows trabalham juntos
-- **`ci.yml`:** roda em todo `push` e `pull_request` na `main` (`ruff`, `pytest`, `vitest`, `typecheck` e `build`).
-- **`update_model.yml`:** roda automaticamente às **segundas e quintas às 09:00 UTC (06:00 BRT)** (além de disparo manual). Baixa dados frescos (`--refresh`), valida toda a suíte (`pytest` + `vitest` + `typecheck` + `build`) **antes** de commitar, ignora execuções sem alteração real de dados (comparação semântica que desconsidera o timestamp `generated_at`) e, quando há novos resultados e publica o commit em `main`, chama `deploy_web.yml` diretamente via `workflow_call` — contornando a limitação do `GITHUB_TOKEN` que não dispara `on: push` recursivamente.
-- **`deploy_web.yml`:** publica o site estático via `configure-pages`, `upload-pages-artifact` e `deploy-pages` em pushes normais na `main` (`web/**`), via `workflow_call` após commits do `update_model.yml` ou manualmente via `workflow_dispatch`.
+- **`FOOTBALL_DATA_API_KEY`** *(obrigatório):* sua chave gratuita da API v4 da `football-data.org`.
+- **`VERCEL_DEPLOY_HOOK_URL`** *(opcional, altamente recomendado):* garante o redeploy automático na Vercel imediatamente após commits do `github-actions[bot]`:
+  1. Na Vercel, abra **Project Settings → Git → Deploy Hooks**.
+  2. Crie um hook apontando para a branch `main` (ex.: `post-round-data-update`) e copie a URL gerada.
+  3. Cadastre essa URL como Secret `VERCEL_DEPLOY_HOOK_URL` no GitHub.
 
----
+### 3. Como os Workflows Trabalham Juntos
 
-## Guia Prático: Como Fazer a Virada para o Brasileirão 2027
+- **`ci.yml`:** executa em todo `push` e `pull_request` para `main`, rodando `ruff`, `pytest`, `vitest`, `typecheck` e `vite build` com `VITE_BASE_PATH=/`.
+- **`update_model.yml`:** executa automaticamente às **segundas e quintas às 09:00 UTC (06:00 BRT)** e também via disparo manual (`workflow_dispatch`). Baixa resultados novos (`--refresh`), valida toda a suíte de testes e build **antes** de commitar, compara os 4 JSONs ignorando o timestamp volátil `generated_at` e, somente quando há alteração real (e `dry_run` não está ativo), faz commit/push em `web/public/data/*.json` e dispara `curl -fsS -X POST "$VERCEL_DEPLOY_HOOK_URL"` (se o secret estiver configurado).
 
-Assim que o calendário da Série A **2027** abrir na API da `football-data.org` (mesmo ainda na **Rodada 0**, com 380 jogos agendados e 0 finalizados), siga este roteiro seguro em 2 passos:
-
-### 1. Teste primeiro sem commitar (`dry_run: true`)
-Antes de editar qualquer arquivo, valide se a API já está retornando os 20 clubes e os 380 jogos de 2027:
-1. No GitHub, abra **Actions → Update Model & Data → Run workflow**.
-2. Preencha os parâmetros manuais:
-   - `prior_season`: `2026`
-   - `target_season`: `2027`
-   - `cutoff_round`: `none` *(desativa o corte histórico da R30 e opera em modo ao vivo; também aceita `0` para forçar pré-temporada explícita)*
-   - `dry_run`: **`true`** *(marcado)*
-3. Clique em **Run workflow** e acompanhe o log:
-   - O pipeline baixará 2026 + 2027, aplicará o prior empírico do Z4 de 2026 aos 4 recém-promovidos, rodará os 10.000 cenários, validará todos os contratos Pydantic e rodará `pytest` + `vitest` + `typecheck` + `build`.
-   - Como `dry_run` está ativo, **nada será commitado nem publicado**.
-   - *(Opcional)* Confira nos logs se algum clube recém-promovido de 2027 aparece com um `shortName` da API que você queira ajustar em PT-BR — basta adicioná-lo em `[display_names]` no `engine/config.toml` usando o ID do clube.
-
-### 2. Ative 2027 em produção no `engine/config.toml`
-Com o `dry_run` aprovado (verde), edite a seção `[competition]` de [`engine/config.toml`](engine/config.toml):
-
-```toml
-[competition]
-code = "BSA"
-prior_season = 2026
-target_season = 2027
-# cutoff_round = 30   # Comente ou remova para operar em tempo real (Rodada 0 -> Rodada 38)
-# cutoff_date = "..."
-```
-
-Faça `git commit` e `git push` para `main`, e então dispare **Actions → Update Model & Data → Run workflow** com `dry_run: false` (e inputs em branco para ler o `config.toml`).
-
-**O que acontece na Rodada 0 (0 jogos finalizados em 2027):**
-- O motor usa âncora determinística 1h antes da estreia de 2027, treina exclusivamente com a Série A 2026 + prior empírico para os 4 recém-promovidos e projeta todos os 380 jogos.
-- A aba **Classificação** ordena automaticamente os 20 clubes por pontos esperados na pré-temporada e o cabeçalho exibe **Pré-temporada · R0**.
-- A aba **Simulador "E se?"** abre diretamente na **Rodada 1** (com acesso a todas as 38 rodadas / 380 jogos).
-- As abas **Evolução** e **Validação** exibem estados vazios informativos explicando que as curvas rodada a rodada e o backtest walk-forward serão preenchidos automaticamente assim que a 1ª rodada for concluída.
-- A partir daí, o agendamento automático (`update_model.yml` às segundas e quintas, 06:00 BRT) mantém projeções, gráficos e validação atualizados até a 38ª rodada sem intervenção manual.
+> **Segurança:** a chave `FOOTBALL_DATA_API_KEY` nunca é versionada no repositório nem gravada em cache ou JSONs públicos (`engine/.env` e `engine/cache/` permanecem no `.gitignore`).
 
 ---
 
-## Segurança
+## Virada para o Brasileirão 2027
 
-- A variável `FOOTBALL_DATA_API_KEY` nunca é versionada no repositório nem gravada em cache ou JSONs públicos (`engine/.env` e `engine/cache/` estão protegidos pelo `.gitignore`).
-- Em produção, a chave é lida exclusivamente de `secrets.FOOTBALL_DATA_API_KEY` no GitHub Actions.
+Quando o calendário oficial da Série A **2027** for liberado na API da `football-data.org` (mesmo ainda na **Rodada 0**, com 380 jogos agendados e 0 concluídos), faça a virada em dois passos seguros:
+
+1. **Valide primeiro sem commitar (`dry_run: true`):**
+   - Abra **Actions → Update Model & Data → Run workflow** na branch `main`.
+   - Informe `prior_season: 2026`, `target_season: 2027`, `cutoff_round: none` e marque `dry_run: true`.
+   - O pipeline testará a ingestão de `2026 + 2027`, o prior empírico do Z4 de 2026 para os 4 recém-promovidos, todos os contratos Pydantic e toda a suíte (`pytest`, `vitest`, `typecheck` e `build`) sem alterar o repositório.
+   - *(Opcional)* Se algum clube recém-promovido precisar de ajuste de grafia em PT-BR, adicione seu ID em `[display_names]` no `engine/config.toml`.
+
+2. **Ative 2027 em produção no `engine/config.toml`:**
+   ```toml
+   [competition]
+   code = "BSA"
+   prior_season = 2026
+   target_season = 2027
+   # cutoff_round = 30   # Comente ou remova para operar em tempo real (R0 -> R38)
+   ```
+   Faça `commit` e `push` para `main` e execute **Actions → Update Model & Data → Run workflow** com `dry_run: false` (e campos em branco para ler o `config.toml`). Na **Rodada 0**, o sistema entra automaticamente em modo **Pré-temporada · R0** (ordenando a tabela por pontos esperados, liberando as 38 rodadas no Simulador e exibindo estados informativos em *Evolução* e *Validação* até o término da 1ª rodada).

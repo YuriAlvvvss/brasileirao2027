@@ -69,7 +69,6 @@ jobs:
         run: npm run typecheck
 
       - name: Build production bundle
-        shell: bash
-        run: |
-          REPO_NAME="${GITHUB_REPOSITORY#*/}"
-          VITE_BASE_PATH="/${REPO_NAME}/" npm run build
+        env:
+          VITE_BASE_PATH: /
+        run: npm run build

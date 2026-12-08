@@ -37,9 +37,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    outputs:
-      pushed: ${{ steps.commit.outputs.pushed }}
-      commit_sha: ${{ steps.commit.outputs.commit_sha }}
 
     steps:
       - name: Checkout main branch
@@ -136,10 +133,9 @@ jobs:
 
       - name: Quality Gate · Web (Production Build)
         working-directory: web
-        shell: bash
-        run: |
-          REPO_NAME="${GITHUB_REPOSITORY#*/}"
-          VITE_BASE_PATH="/${REPO_NAME}/" npm run build
+        env:
+          VITE_BASE_PATH: /
+        run: npm run build
 
       - name: Check for semantic data diff (ignoring volatile generated_at)
         id: diff
@@ -253,14 +249,17 @@ jobs:
           echo "pushed=true" >> "$GITHUB_OUTPUT"
           echo "commit_sha=${NEW_SHA}" >> "$GITHUB_OUTPUT"
 
-  deploy:
-    name: Deploy Updated Web (GitHub Pages)
-    needs: update
-    if: ${{ needs.update.outputs.pushed == 'true' }}
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    uses: ./.github/workflows/deploy_web.yml
-    with:
-      ref: ${{ needs.update.outputs.commit_sha }}
+      - name: Trigger Vercel Deploy Hook
+        if: ${{ steps.commit.outputs.pushed == 'true' }}
+        shell: bash
+        env:
+          VERCEL_DEPLOY_HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$VERCEL_DEPLOY_HOOK_URL" ]; then
+            echo "Secret VERCEL_DEPLOY_HOOK_URL não configurado; redeploy via Deploy Hook ignorado."
+            exit 0
+          fi
+
+          echo "Disparando redeploy na Vercel via Deploy Hook..."
+          curl -fsS -X POST "$VERCEL_DEPLOY_HOOK_URL" > /dev/null
+          echo "Deploy Hook da Vercel acionado com sucesso."
