@@ -162,6 +162,8 @@ env.bak/
 venv.bak/
 
 # Project-specific cache & frontend build
+!web/src/lib/
+!web/src/lib/**
 engine/cache/
 node_modules/
 web/dist/

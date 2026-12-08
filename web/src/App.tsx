@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import type { BrasileiraoDataBundle } from './types/contracts';
+import type { MatchLockMap } from './lib/monteCarloCore';
 import { loadAllData } from './lib/data';
 import { formatDateTimeBR, formatDecimal } from './lib/format';
 import { Header, type TabId } from './components/Header';
 import { StandingsView } from './components/StandingsView';
 import { HistoryView } from './components/HistoryView';
 import { ValidationView } from './components/ValidationView';
-import { SimulatorPlaceholderView } from './components/SimulatorPlaceholderView';
+import { SimulatorView } from './components/SimulatorView';
 
 type LoadState =
   | { status: 'loading' }
@@ -18,6 +19,7 @@ export function App() {
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [activeTab, setActiveTab] = useState<TabId>('standings');
   const [reloadTick, setReloadTick] = useState(0);
+  const [simulatorLocks, setSimulatorLocks] = useState<MatchLockMap>({});
 
   useEffect(() => {
     const controller = new AbortController();
@@ -100,7 +102,14 @@ export function App() {
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
         {activeTab === 'standings' && <StandingsView latest={latest} />}
-        {activeTab === 'simulator' && <SimulatorPlaceholderView simulator={simulator} />}
+        {activeTab === 'simulator' && (
+          <SimulatorView
+            simulator={simulator}
+            latest={latest}
+            locks={simulatorLocks}
+            onChangeLocks={setSimulatorLocks}
+          />
+        )}
         {activeTab === 'history' && (
           <HistoryView
             history={history}

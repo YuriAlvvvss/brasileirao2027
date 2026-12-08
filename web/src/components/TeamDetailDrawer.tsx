@@ -15,9 +15,11 @@ import {
   ZONE_BAR_COLORS,
   ZONE_LABELS,
   formatDecimal,
+  formatDeltaPp,
   formatMatchKickoffBR,
   formatPercent,
   formatProbCell,
+  formatSignedDecimal,
   formatSignedInt,
   getPositionZone,
   type ZoneKey,
@@ -25,17 +27,29 @@ import {
 import { TeamCrest } from './TeamCrest';
 import { RatingBar } from './RatingBar';
 
+export interface TeamDrawerSimulationContext {
+  lockedMatchCount: number;
+  deltaExpectedPoints: number;
+  deltaTitlePp: number;
+  deltaG4Pp: number;
+  deltaG6Pp: number;
+  deltaZ4Pp: number;
+  basePositionProbs: number[];
+}
+
 interface TeamDetailDrawerProps {
   team: LatestTeam | null;
   allTeams: LatestTeam[];
   maxRatingAbs: number;
   onClose: () => void;
+  simulationContext?: TeamDrawerSimulationContext;
 }
 
 interface PositionDatum {
   position: number;
   label: string;
   prob: number;
+  baseProb?: number;
   pct: number;
   zone: ZoneKey;
   color: string;
@@ -46,6 +60,7 @@ export function TeamDetailDrawer({
   allTeams,
   maxRatingAbs,
   onClose,
+  simulationContext,
 }: TeamDetailDrawerProps) {
   useEffect(() => {
     if (!team) return;
@@ -80,16 +95,18 @@ export function TeamDetailDrawer({
     return team.projections.position_probs.map((prob, index) => {
       const pos = index + 1;
       const zone = getPositionZone(pos);
+      const baseProb = simulationContext?.basePositionProbs[index];
       return {
         position: pos,
         label: `${pos}º`,
         prob,
+        baseProb,
         pct: prob * 100,
         zone,
         color: ZONE_BAR_COLORS[zone],
       };
     });
-  }, [team]);
+  }, [team, simulationContext]);
 
   const mostLikelyPos = useMemo(() => {
     if (positionData.length === 0) return null;
@@ -134,6 +151,21 @@ export function TeamDetailDrawer({
                     Recém-promovido
                   </span>
                 )}
+                {simulationContext && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ring-1 ${
+                      simulationContext.lockedMatchCount > 0
+                        ? 'bg-amber-50 text-amber-900 ring-amber-200/90'
+                        : 'bg-slate-100 text-slate-600 ring-slate-200/90'
+                    }`}
+                  >
+                    {simulationContext.lockedMatchCount > 0
+                      ? `Cenário simulado · ${simulationContext.lockedMatchCount} ${
+                          simulationContext.lockedMatchCount === 1 ? 'trava' : 'travas'
+                        }`
+                      : 'Simulador · Cenário base'}
+                  </span>
+                )}
               </div>
               <p className="mt-0.5 truncate text-xs text-slate-500">
                 {team.name} · <span className="tabular-nums font-medium text-slate-700">{current.rank}º atual</span>{' '}
@@ -163,7 +195,17 @@ export function TeamDetailDrawer({
                 { label: 'V-E-D', value: `${current.wins}-${current.draws}-${current.losses}` },
                 { label: 'SG', value: formatSignedInt(current.gd) },
                 { label: 'GP:GC', value: `${current.gf}:${current.ga}` },
-                { label: 'Pts Esp.', value: formatDecimal(projections.expected_points, 1), strong: true },
+                {
+                  label: 'Pts Esp.',
+                  value: formatDecimal(projections.expected_points, 1),
+                  strong: true,
+                  delta:
+                    simulationContext &&
+                    simulationContext.lockedMatchCount > 0 &&
+                    Math.abs(simulationContext.deltaExpectedPoints) >= 0.05
+                      ? simulationContext.deltaExpectedPoints
+                      : null,
+                },
               ].map((stat) => (
                 <div
                   key={stat.label}
@@ -179,6 +221,15 @@ export function TeamDetailDrawer({
                   >
                     {stat.value}
                   </div>
+                  {'delta' in stat && stat.delta !== null && stat.delta !== undefined && (
+                    <div
+                      className={`tabular-nums text-[10px] font-semibold ${
+                        stat.delta > 0 ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      {formatSignedDecimal(stat.delta, 1)} pts
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -212,37 +263,67 @@ export function TeamDetailDrawer({
                 {
                   label: 'Título',
                   prob: projections.prob_title,
+                  deltaPp: simulationContext?.deltaTitlePp ?? 0,
+                  invert: false,
                   border: 'border-amber-200/90 bg-amber-50/60',
                   text: 'text-amber-900',
                 },
                 {
                   label: 'G4 · Liberta',
                   prob: projections.prob_g4,
+                  deltaPp: simulationContext?.deltaG4Pp ?? 0,
+                  invert: false,
                   border: 'border-emerald-200/90 bg-emerald-50/60',
                   text: 'text-emerald-900',
                 },
                 {
                   label: 'G6 · Pré-Lib.',
                   prob: projections.prob_g6,
+                  deltaPp: simulationContext?.deltaG6Pp ?? 0,
+                  invert: false,
                   border: 'border-sky-200/90 bg-sky-50/60',
                   text: 'text-sky-900',
                 },
                 {
                   label: 'Z4 · Rebaix.',
                   prob: projections.prob_z4,
+                  deltaPp: simulationContext?.deltaZ4Pp ?? 0,
+                  invert: true,
                   border: 'border-rose-200/90 bg-rose-50/60',
                   text: 'text-rose-900',
                 },
-              ].map((item) => (
-                <div key={item.label} className={`rounded-lg border px-3 py-2.5 ${item.border}`}>
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-600">
-                    {item.label}
+              ].map((item) => {
+                const showDelta = simulationContext && simulationContext.lockedMatchCount > 0;
+                const delta = formatDeltaPp(item.deltaPp, {
+                  invertSentiment: item.invert,
+                  includeUnit: true,
+                });
+                const deltaColor =
+                  delta.sentiment === 'positive'
+                    ? 'text-emerald-700'
+                    : delta.sentiment === 'negative'
+                      ? 'text-rose-700'
+                      : 'text-slate-400';
+
+                return (
+                  <div key={item.label} className={`rounded-lg border px-3 py-2.5 ${item.border}`}>
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-600">
+                      {item.label}
+                    </div>
+                    <div className={`mt-1 tabular-nums text-lg font-bold ${item.text}`}>
+                      {formatProbCell(item.prob)}
+                    </div>
+                    {showDelta && !delta.isNegligible && (
+                      <div
+                        className={`mt-0.5 tabular-nums text-[11px] font-semibold ${deltaColor}`}
+                        title={`Variação frente ao cenário base: ${delta.fullLabel}`}
+                      >
+                        {delta.label}
+                      </div>
+                    )}
                   </div>
-                  <div className={`mt-1 tabular-nums text-lg font-bold ${item.text}`}>
-                    {formatProbCell(item.prob)}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
 
@@ -305,6 +386,14 @@ export function TeamDetailDrawer({
                             <div className="mt-1 tabular-nums text-sm font-bold text-slate-950">
                               {formatPercent(datum.prob, 2)}
                             </div>
+                            {simulationContext &&
+                              simulationContext.lockedMatchCount > 0 &&
+                              datum.baseProb !== undefined && (
+                                <div className="mt-0.5 tabular-nums text-[11px] text-slate-500">
+                                  Base: {formatPercent(datum.baseProb, 1)} (
+                                  {formatSignedDecimal((datum.prob - datum.baseProb) * 100, 1)} pp)
+                                </div>
+                              )}
                           </div>
                         );
                       }}
