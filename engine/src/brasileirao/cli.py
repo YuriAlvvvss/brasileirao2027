@@ -191,9 +191,15 @@ def render_report(
     promoted_names = [snapshot.teams[tid].short_name for tid in snapshot.promoted_team_ids]
     relegated_names = [snapshot.teams[tid].short_name for tid in snapshot.relegated_team_ids]
 
+    cutoff_label = (
+        "Pré-temporada (R0)"
+        if snapshot.cutoff_round == 0 and len(snapshot.target_completed_matches) == 0
+        else f"Rodada {snapshot.cutoff_round}"
+    )
+
     console.print(
         f"[bold]Janela:[/bold] {snapshot.prior_season} + {snapshot.target_season}  |  "
-        f"[bold]Corte:[/bold] Rodada {snapshot.cutoff_round} "
+        f"[bold]Corte:[/bold] {cutoff_label} "
         f"([cyan]{snapshot.as_of_utc.strftime('%Y-%m-%d %H:%M UTC')}[/cyan])  |  "
         f"[bold]Jogos {snapshot.target_season}:[/bold] {len(snapshot.target_completed_matches)} concluídos, "
         f"{len(snapshot.remaining_matches)} restantes "
@@ -296,6 +302,12 @@ def render_report(
         console.print(
             f"  Skill Score : Brier={validation.skill_score_brier * 100:+.2f}% | "
             f"Log-Loss={validation.skill_score_log_loss * 100:+.2f}%"
+        )
+    elif validation is not None:
+        console.print()
+        console.print(
+            f"[bold cyan]Validação Walk-Forward:[/bold cyan] "
+            f"aguardando conclusão da 1ª rodada (0 jogos concluídos em {snapshot.target_season})."
         )
 
     if export_report is not None:

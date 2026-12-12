@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, Info, ShieldCheck } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Info, ShieldCheck } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -157,6 +157,8 @@ export function ValidationView({ validation }: ValidationViewProps) {
     },
   };
 
+  const hasEvaluatedMatches = validation.total_matches_evaluated > 0;
+
   return (
     <div className="space-y-6">
       {/* Nota metodológica */}
@@ -195,12 +197,76 @@ export function ValidationView({ validation }: ValidationViewProps) {
                 {formatInteger(validation.total_matches_evaluated)} jogos
               </div>
               <div className="text-[11px] text-slate-500">
-                Rodadas {validation.evaluated_rounds[0]} a {validation.evaluated_rounds[1]}
+                {hasEvaluatedMatches
+                  ? `Rodadas ${validation.evaluated_rounds[0]} a ${validation.evaluated_rounds[1]}`
+                  : 'Pré-temporada · Rodada 0'}
               </div>
             </div>
           </div>
         </div>
       </section>
+
+      {!hasEvaluatedMatches ? (
+        <section
+          aria-label="Aguardando primeira rodada concluída"
+          className="rounded-xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:p-8"
+        >
+          <div className="mx-auto max-w-2xl text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-amber-700 ring-1 ring-amber-200/80">
+              <CalendarClock className="h-6 w-6" />
+            </div>
+            <h3 className="mt-4 font-serif text-xl font-bold text-slate-950">
+              Métricas disponíveis após a conclusão da 1ª rodada
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed text-slate-600">
+              A temporada <strong className="text-slate-900">{validation.target_season}</strong>{' '}
+              ainda está em pré-temporada (0 partidas finalizadas). As projeções atuais utilizam a
+              temporada anterior combinada ao prior empírico de cold start para os clubes
+              recém-promovidos.
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-slate-500">
+              Assim que os primeiros jogos da 1ª rodada forem concluídos, o backtest walk-forward
+              sem vazamento preencherá automaticamente os comparativos contra o baseline, a curva de
+              calibração e a evolução acumulada por rodada.
+            </p>
+          </div>
+
+          <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                title: 'RPS & Brier Score',
+                detail: 'Erro probabilístico 1X2 e Skill Score relativo ao baseline ingênuo.',
+              },
+              {
+                title: 'Log-Loss & Acurácia',
+                detail: 'Penalização por confiança excessiva e acerto do resultado mais provável.',
+              },
+              {
+                title: 'Curva de Calibração & ECE',
+                detail: 'Comparação entre probabilidade prevista e frequência observada em campo.',
+              },
+              {
+                title: 'Série por Rodada',
+                detail: 'Convergência acumulada do desempenho rodada a rodada ao longo do torneio.',
+              },
+            ].map((item) => (
+              <div
+                key={item.title}
+                className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3.5 text-left"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900">{item.title}</span>
+                  <span className="rounded-full bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                    Em breve
+                  </span>
+                </div>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">{item.detail}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : (
+        <>
 
       {/* 5 Cards comparativos de métricas */}
       <section aria-label="Métricas comparativas" className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
@@ -783,6 +849,8 @@ export function ValidationView({ validation }: ValidationViewProps) {
           </span>
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 }

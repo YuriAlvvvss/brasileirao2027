@@ -248,7 +248,7 @@ describe('Paridade contra latest.json com dados reais (0 travas)', () => {
 describe('Amostragem condicional válida (HOME / DRAW / AWAY)', () => {
   const simulator = loadRealSimulator();
 
-  it('gera exclusivamente placares compatíveis com o desfecho escolhido para todas as 81 partidas reais', () => {
+  it('gera exclusivamente placares compatíveis com o desfecho escolhido para todas as partidas restantes reais', () => {
     const sampleQuantiles = [0, 1e-9, 0.05, 0.25, 0.5, 0.75, 0.95, 0.9999999];
 
     for (const match of simulator.matches) {
@@ -280,7 +280,17 @@ describe('Amostragem condicional válida (HOME / DRAW / AWAY)', () => {
   });
 
   it('mantém distribuição condicional realista de gols ao travar HOME, DRAW e AWAY na simulação', () => {
-    const match = simulator.matches[0]!; // Chapecoense x Vasco (jogo adiado R21)
+    const match = simulator.matches[0] ?? {
+      id: 999_001,
+      matchday: 1,
+      utc_date: '2027-04-04T19:00:00Z',
+      is_postponed: false,
+      home_idx: 0,
+      away_idx: 1,
+      expected_goals: [1.45, 1.05] as [number, number],
+      probs_1x2: [0.4375, 0.125, 0.4375] as [number, number, number],
+      score_probs: makeUniformScoreProbs(simulator.max_goals),
+    };
     const home = simulator.teams[match.home_idx]!;
     const away = simulator.teams[match.away_idx]!;
 
@@ -317,20 +327,170 @@ describe('Amostragem condicional válida (HOME / DRAW / AWAY)', () => {
   });
 });
 
+function buildPreseasonRoundZeroPayload(maxGoals = 7): SimulatorPayload {
+  const scoreProbs = makeUniformScoreProbs(maxGoals);
+  const teams = Array.from({ length: 20 }, (_, idx) => ({
+    idx,
+    id: 100 + idx,
+    short_name: `Clube ${String(idx + 1).padStart(2, '0')}`,
+    tla: `C${String(idx + 1).padStart(2, '0')}`,
+    crest: '',
+    played: 0,
+    points: 0,
+    wins: 0,
+    draws: 0,
+    losses: 0,
+    gf: 0,
+    ga: 0,
+  }));
+
+  // Gera calendário completo turno e returno (38 rodadas, 380 jogos)
+  const fixed = 0;
+  const rotating = Array.from({ length: 19 }, (_, i) => i + 1);
+  const firstLeg: Array<Array<[number, number]>> = [];
+  for (let r = 0; r < 19; r++) {
+    const pairs: Array<[number, number]> = [];
+    pairs.push(r % 2 === 0 ? [fixed, rotating[0]!] : [rotating[0]!, fixed]);
+    for (let i = 1; i < 10; i++) {
+      const t1 = rotating[i]!;
+      const t2 = rotating[19 - i]!;
+      pairs.push((r + i) % 2 === 0 ? [t1, t2] : [t2, t1]);
+    }
+    firstLeg.push(pairs);
+    rotating.unshift(rotating.pop()!);
+  }
+  const allRounds = [
+    ...firstLeg,
+    ...firstLeg.map((pairs) => pairs.map(([h, a]) => [a, h] as [number, number])),
+  ];
+
+  let matchId = 20_000;
+  const matches = allRounds.flatMap((pairs, rIdx) =>
+    pairs.map(([homeIdx, awayIdx]) => ({
+      id: matchId++,
+      matchday: rIdx + 1,
+      utc_date: `2027-04-${String((rIdx % 28) + 1).padStart(2, '0')}T19:00:00Z`,
+      is_postponed: false,
+      home_idx: homeIdx,
+      away_idx: awayIdx,
+      expected_goals: [1.35, 1.05] as [number, number],
+      probs_1x2: [0.4375, 0.125, 0.4375] as [number, number, number],
+      score_probs: scoreProbs,
+    })),
+  );
+
+  return {
+    schema_version: '1.0',
+    generated_at: '2027-03-15T09:00:00Z',
+    target_season: 2027,
+    cutoff_round: 0,
+    as_of_utc: '2027-04-03T18:00:00Z',
+    default_simulations: 2_000,
+    max_goals: maxGoals,
+    teams,
+    matches,
+  };
+}
+
+function buildDisconnectedLateSeasonPayload(): SimulatorPayload {
+  const scoreProbs = makeUniformScoreProbs(7);
+  // 20 clubes na R36 (2 rodadas restantes): topo (0, 1) com 72 pts e lanternas (18, 19) com 22 pts
+  const basePts = [
+    72, 72, 60, 58, 56, 54, 50, 48, 46, 44, 42, 41, 40, 39, 38, 36, 32, 30, 22, 22,
+  ];
+  const teams = basePts.map((pts, idx) => ({
+    idx,
+    id: 500 + idx,
+    short_name: `Clube ${idx + 1}`,
+    tla: `T${String(idx + 1).padStart(2, '0')}`,
+    crest: '',
+    played: 36,
+    points: pts,
+    wins: Math.floor(pts / 3),
+    draws: pts % 3,
+    losses: 36 - Math.floor(pts / 3) - (pts % 3),
+    gf: 45 - idx,
+    ga: 25 + idx,
+  }));
+
+  return {
+    schema_version: '1.0',
+    generated_at: '2026-11-25T09:00:00Z',
+    target_season: 2026,
+    cutoff_round: 36,
+    as_of_utc: '2026-11-25T03:00:00Z',
+    default_simulations: 5_000,
+    max_goals: 7,
+    teams,
+    matches: [
+      // Confronto direto pelo título (idx 0 x idx 1)
+      {
+        id: 7001,
+        matchday: 37,
+        utc_date: '2026-11-29T19:00:00Z',
+        is_postponed: false,
+        home_idx: 0,
+        away_idx: 1,
+        expected_goals: [1.5, 1.3],
+        probs_1x2: [0.4375, 0.125, 0.4375],
+        score_probs: scoreProbs,
+      },
+      // Confronto isolado na lanterna (idx 18 x idx 19)
+      {
+        id: 7002,
+        matchday: 37,
+        utc_date: '2026-11-29T19:00:00Z',
+        is_postponed: false,
+        home_idx: 18,
+        away_idx: 19,
+        expected_goals: [1.1, 1.0],
+        probs_1x2: [0.4375, 0.125, 0.4375],
+        score_probs: scoreProbs,
+      },
+      // Jogos extras da R38 para manter variação Monte Carlo
+      {
+        id: 7003,
+        matchday: 38,
+        utc_date: '2026-12-06T19:00:00Z',
+        is_postponed: false,
+        home_idx: 0,
+        away_idx: 8,
+        expected_goals: [1.8, 0.9],
+        probs_1x2: [0.4375, 0.125, 0.4375],
+        score_probs: scoreProbs,
+      },
+      {
+        id: 7004,
+        matchday: 38,
+        utc_date: '2026-12-06T19:00:00Z',
+        is_postponed: false,
+        home_idx: 1,
+        away_idx: 9,
+        expected_goals: [1.8, 0.9],
+        probs_1x2: [0.4375, 0.125, 0.4375],
+        score_probs: scoreProbs,
+      },
+    ],
+  };
+}
+
 describe('Estabilidade do Common Random Numbers (CRN)', () => {
   const simulator = loadRealSimulator();
   const engine = new MonteCarloEngine(simulator, { simulations: 10_000, seed: 2026 });
 
   it('travar e destravar retorna exatamente ao cenário base com deltas idênticos a 0', () => {
-    const firstMatch = simulator.matches[0]!;
-    const secondMatch = simulator.matches[1]!;
+    const sampleMatches = simulator.matches.slice(0, 2);
+    if (sampleMatches.length > 0) {
+      const locks: MatchLockMap = {
+        [sampleMatches[0]!.id]: { kind: 'outcome', outcome: 'HOME' },
+      };
+      if (sampleMatches[1]) {
+        locks[sampleMatches[1].id] = { kind: 'score', homeGoals: 3, awayGoals: 1 };
+      }
 
-    // Executa com múltiplas travas (resultado condicional + placar exato)
-    const locked = engine.simulate({
-      [firstMatch.id]: { kind: 'outcome', outcome: 'HOME' },
-      [secondMatch.id]: { kind: 'score', homeGoals: 3, awayGoals: 1 },
-    });
-    expect(locked.lockedMatchCount).toBe(2);
+      const locked = engine.simulate(locks);
+      expect(locked.lockedMatchCount).toBe(sampleMatches.length);
+    }
 
     // Destrava tudo: deve retornar bit-a-bit ao cenário base
     const unlocked = engine.simulate({});
@@ -353,26 +513,40 @@ describe('Estabilidade do Common Random Numbers (CRN)', () => {
     }
   });
 
-  it('travar jogo entre clubes distantes na tabela (Z4 vs topo) mantém deltas dos demais clubes exatamente estáveis', () => {
-    // Encontra o confronto Remo (19º, idx 18) x Chapecoense (20º, idx 19)
-    const bottomMatch = simulator.matches.find(
-      (m) =>
-        (m.home_idx === 18 && m.away_idx === 19) ||
-        (m.home_idx === 19 && m.away_idx === 18),
-    );
-    expect(bottomMatch).toBeDefined();
+  it('invariante universal CRN nos dados reais: travar 1 jogo mantém deltaExpectedPoints === 0 nos outros 18 clubes', () => {
+    const targetMatch = simulator.matches[0];
+    if (!targetMatch) return;
 
-    // Testa tanto trava condicional quanto placar exato (garantindo que o PRNG não desloca em ambos)
     const scenarios: MatchLockMap[] = [
-      { [bottomMatch!.id]: { kind: 'outcome', outcome: 'HOME' } },
-      { [bottomMatch!.id]: { kind: 'outcome', outcome: 'AWAY' } },
-      { [bottomMatch!.id]: { kind: 'score', homeGoals: 4, awayGoals: 0 } },
+      { [targetMatch.id]: { kind: 'outcome', outcome: 'HOME' } },
+      { [targetMatch.id]: { kind: 'outcome', outcome: 'AWAY' } },
+      { [targetMatch.id]: { kind: 'score', homeGoals: 4, awayGoals: 0 } },
     ];
 
     for (const locks of scenarios) {
       const res = engine.simulate(locks);
+      for (const team of res.teams) {
+        if (team.idx !== targetMatch.home_idx && team.idx !== targetMatch.away_idx) {
+          expect(team.deltaExpectedPoints).toBe(0);
+        }
+      }
+    }
+  });
 
-      // Flamengo (idx 0) e Palmeiras (idx 1) estão na briga pelo título e não devem sofrer ruído algum
+  it('travar jogo entre clubes desconectados (Z4 vs topo) mantém posição e zonas dos demais clubes com ruído zero', () => {
+    const lateEngine = new MonteCarloEngine(buildDisconnectedLateSeasonPayload(), {
+      simulations: 5_000,
+      seed: 2026,
+    });
+
+    const scenarios: MatchLockMap[] = [
+      { 7002: { kind: 'outcome', outcome: 'HOME' } },
+      { 7002: { kind: 'outcome', outcome: 'AWAY' } },
+      { 7002: { kind: 'score', homeGoals: 4, awayGoals: 0 } },
+    ];
+
+    for (const locks of scenarios) {
+      const res = lateEngine.simulate(locks);
       for (const topIdx of [0, 1]) {
         const team = res.teams[topIdx]!;
         expect(team.deltaExpectedPoints).toBe(0);
@@ -382,38 +556,63 @@ describe('Estabilidade do Common Random Numbers (CRN)', () => {
         expect(team.deltaZ4Pp).toBe(0);
         expect(team.positionProbs).toEqual(team.basePositionProbs);
       }
-
-      // Todos os demais 18 clubes fora do confronto têm delta de pontos esperados exatamente 0
-      for (const team of res.teams) {
-        if (team.idx !== bottomMatch!.home_idx && team.idx !== bottomMatch!.away_idx) {
-          expect(team.deltaExpectedPoints).toBe(0);
-        }
-      }
     }
 
-    // E simetricamente: travar Palmeiras (idx 1) x Flamengo (idx 0) não altera Z4 de Chapecoense (idx 19)
-    const titleClash = simulator.matches.find(
-      (m) =>
-        (m.home_idx === 1 && m.away_idx === 0) ||
-        (m.home_idx === 0 && m.away_idx === 1),
-    );
-    expect(titleClash).toBeDefined();
-
-    const clashRes = engine.simulate({
-      [titleClash!.id]: { kind: 'outcome', outcome: 'HOME' },
+    // Simetricamente: travar confronto direto pelo título (7001) não altera lanterna (idx 19)
+    const clashRes = lateEngine.simulate({
+      7001: { kind: 'outcome', outcome: 'HOME' },
     });
-    const chapecoense = clashRes.teams[19]!;
-    expect(chapecoense.deltaExpectedPoints).toBe(0);
-    expect(chapecoense.deltaTitlePp).toBe(0);
-    expect(chapecoense.deltaG4Pp).toBe(0);
-    expect(chapecoense.deltaG6Pp).toBe(0);
-    expect(chapecoense.deltaZ4Pp).toBe(0);
-    expect(chapecoense.positionProbs).toEqual(chapecoense.basePositionProbs);
+    const bottomTeam = clashRes.teams[19]!;
+    expect(bottomTeam.deltaExpectedPoints).toBe(0);
+    expect(bottomTeam.deltaTitlePp).toBe(0);
+    expect(bottomTeam.deltaG4Pp).toBe(0);
+    expect(bottomTeam.deltaG6Pp).toBe(0);
+    expect(bottomTeam.deltaZ4Pp).toBe(0);
+    expect(bottomTeam.positionProbs).toEqual(bottomTeam.basePositionProbs);
 
-    // E o vencedor travado do confronto direto realmente aumenta suas chances de título
-    const winner = clashRes.teams[titleClash!.home_idx]!;
-    const loser = clashRes.teams[titleClash!.away_idx]!;
-    expect(winner.deltaTitlePp).toBeGreaterThan(5);
-    expect(loser.deltaTitlePp).toBeLessThan(-5);
+    expect(clashRes.teams[0]!.deltaTitlePp).toBeGreaterThan(5);
+    expect(clashRes.teams[1]!.deltaTitlePp).toBeLessThan(-5);
+  });
+});
+
+describe('Cenários de borda: Rodada 0 (pré-temporada 2027 com 380 jogos) e temporada encerrada (0 jogos)', () => {
+  it('simula 380 partidas agendadas na Rodada 0 com invariantes probabilísticos e CRN intactos', () => {
+    const r0Payload = buildPreseasonRoundZeroPayload();
+    expect(r0Payload.matches).toHaveLength(380);
+
+    const r0Engine = new MonteCarloEngine(r0Payload, { simulations: 1_500, seed: 2027 });
+    const base = r0Engine.baseline;
+
+    expect(base.teams).toHaveLength(20);
+    expect(base.teams.reduce((s, t) => s + t.probTitle, 0)).toBeCloseTo(1.0, 9);
+    expect(base.teams.reduce((s, t) => s + t.probG4, 0)).toBeCloseTo(4.0, 9);
+    expect(base.teams.reduce((s, t) => s + t.probG6, 0)).toBeCloseTo(6.0, 9);
+    expect(base.teams.reduce((s, t) => s + t.probZ4, 0)).toBeCloseTo(4.0, 9);
+
+    // Travar 1ª partida da Rodada 1 mantém deltaExpectedPoints === 0 para os outros 18 clubes
+    const opening = r0Payload.matches[0]!;
+    const simOpening = r0Engine.simulate({
+      [opening.id]: { kind: 'score', homeGoals: 3, awayGoals: 0 },
+    });
+    expect(simOpening.lockedMatchCount).toBe(1);
+    expect(simOpening.teams[opening.home_idx]!.deltaExpectedPoints).toBeGreaterThan(0);
+    expect(simOpening.teams[opening.away_idx]!.deltaExpectedPoints).toBeLessThan(0);
+    for (const team of simOpening.teams) {
+      if (team.idx !== opening.home_idx && team.idx !== opening.away_idx) {
+        expect(team.deltaExpectedPoints).toBe(0);
+      }
+    }
+  });
+
+  it('lida sem erros com temporada 100% encerrada (0 jogos restantes)', () => {
+    const finishedPayload: SimulatorPayload = {
+      ...buildDisconnectedLateSeasonPayload(),
+      cutoff_round: 38,
+      matches: [],
+    };
+    const finishedEngine = new MonteCarloEngine(finishedPayload, { simulations: 500, seed: 2026 });
+    expect(finishedEngine.baseline.teams).toHaveLength(20);
+    expect(finishedEngine.baseline.teams[0]!.expectedPoints).toBe(72);
+    expect(finishedEngine.baseline.teams.reduce((s, t) => s + t.probTitle, 0)).toBeCloseTo(1.0, 9);
   });
 });

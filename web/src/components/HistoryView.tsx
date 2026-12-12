@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { RotateCcw, Sparkles } from 'lucide-react';
+import { CalendarClock, RotateCcw, Sparkles } from 'lucide-react';
 import {
   CartesianGrid,
   Line,
@@ -101,6 +101,7 @@ function maxOf(arr: number[]): number {
 export function HistoryView({ history, promotedTeamIds }: HistoryViewProps) {
   const [metric, setMetric] = useState<HistoryMetric>('prob_title');
   const [hoveredTeamId, setHoveredTeamId] = useState<number | null>(null);
+  const isPreseason = history.rounds.length <= 1;
 
   const presets = useMemo<Record<PresetId, { label: string; ids: number[] }>>(() => {
     const teams = history.teams;
@@ -149,10 +150,10 @@ export function HistoryView({ history, promotedTeamIds }: HistoryViewProps) {
       },
       g4: { label: 'Briga pelo G4', ids: g4Ids },
       z4: { label: 'Luta contra o Z4', ids: z4Ids },
-      top6: { label: 'Top 6 Atual', ids: top6Ids },
+      top6: { label: isPreseason ? 'Top 6 Projetado' : 'Top 6 Atual', ids: top6Ids },
       promoted: { label: 'Recém-promovidos', ids: promotedIds },
     };
-  }, [history.teams, promotedTeamIds]);
+  }, [history.teams, promotedTeamIds, isPreseason]);
 
   const [selectedIds, setSelectedIds] = useState<number[]>(() => presets.title.ids);
   const [activePreset, setActivePreset] = useState<PresetId | null>('title');
@@ -259,7 +260,9 @@ export function HistoryView({ history, promotedTeamIds }: HistoryViewProps) {
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="font-serif text-xl font-bold text-slate-950">
-              Trajetória rodada a rodada ({firstRoundLabel} → {lastRoundLabel})
+              {isPreseason
+                ? `Projeção inicial de pré-temporada (${firstRoundLabel})`
+                : `Trajetória rodada a rodada (${firstRoundLabel} → ${lastRoundLabel})`}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">{currentMetricConfig.description}</p>
           </div>
@@ -340,178 +343,258 @@ export function HistoryView({ history, promotedTeamIds }: HistoryViewProps) {
           </div>
         </div>
 
-        {/* Gráfico principal de linhas */}
-        <div className="mt-5 h-[360px] w-full sm:h-[420px]">
-          {selectedTeams.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 text-center px-4">
-              <p className="text-sm font-semibold text-slate-700">Nenhum clube selecionado</p>
-              <p className="mt-1 text-xs text-slate-500">
-                Escolha um grupo rápido acima ou clique nos clubes abaixo para comparar trajetórias.
-              </p>
+        {/* Gráfico principal de linhas (ou comparativo inicial em pré-temporada) */}
+        {isPreseason ? (
+          <div className="mt-5 space-y-4">
+            <div className="flex items-start gap-3 rounded-lg border border-amber-200/90 bg-amber-50/70 px-4 py-3 text-xs text-amber-950">
+              <CalendarClock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <div className="space-y-0.5">
+                <p className="font-semibold">
+                  Pré-temporada (Rodada 0) — curvas de evolução disponíveis após a 1ª rodada
+                </p>
+                <p className="text-[11px] leading-relaxed text-amber-900/85">
+                  A temporada {history.target_season} ainda tem 0 partidas concluídas. Os valores
+                  abaixo exibem o ponto de partida da projeção ({firstRoundLabel}), calculado a
+                  partir da temporada anterior e do prior empírico dos clubes recém-promovidos.
+                </p>
+              </div>
             </div>
-          ) : (
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} margin={{ top: 10, right: 16, left: -8, bottom: 6 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fontSize: 11, fill: '#475569' }}
-                  tickLine={false}
-                  axisLine={{ stroke: '#cbd5e1' }}
-                  minTickGap={16}
-                />
-                <YAxis
-                  domain={yAxisDomain}
-                  tick={{ fontSize: 11, fill: '#64748b' }}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={(v: number) =>
-                    currentMetricConfig.isPercent ? `${v}%` : `${v}`
-                  }
-                />
-                <Tooltip
-                  content={({ active, payload }) => {
-                    if (!active || !payload || payload.length === 0) return null;
-                    const row = payload[0]?.payload as {
-                      label: string;
-                      as_of_utc: string;
-                      completed_matches: number;
-                    };
-                    const items = payload
-                      .map((entry) => {
-                        const rawKey = String(entry.dataKey ?? '');
-                        const id = Number(rawKey.replace('t_', ''));
-                        const team = teamsById.get(id);
-                        return {
-                          id,
-                          team,
-                          color: entry.color ?? '#0f172a',
-                          value: typeof entry.value === 'number' ? entry.value : 0,
-                        };
-                      })
-                      .filter((item) => item.team !== undefined)
-                      .sort((a, b) => b.value - a.value);
 
+            {selectedTeams.length === 0 ? (
+              <div className="flex h-44 flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-4 text-center">
+                <p className="text-sm font-semibold text-slate-700">Nenhum clube selecionado</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Escolha um grupo rápido acima ou clique nos clubes abaixo para comparar as
+                  projeções iniciais.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5 rounded-lg border border-slate-200/80 bg-slate-50/40 p-4">
+                {[...selectedTeams]
+                  .sort((a, b) => lastOf(b[metric]) - lastOf(a[metric]))
+                  .map((team) => {
+                    const color = colorByTeamId.get(team.id) ?? '#0f172a';
+                    const val = team[metric][0] ?? 0;
+                    const barPct = currentMetricConfig.isPercent
+                      ? Math.min(100, Math.max(0, val * 100))
+                      : Math.min(100, Math.max(0, (val / 90) * 100));
                     return (
-                      <div className="min-w-[205px] rounded-lg border border-slate-200 bg-white/98 p-3 text-xs shadow-xl">
-                        <div className="flex items-baseline justify-between gap-3 border-b border-slate-100 pb-1.5">
-                          <span className="font-bold text-slate-950">{row.label}</span>
-                          <span className="tabular-nums text-[11px] text-slate-500">
-                            {formatShortDateBR(row.as_of_utc)} · {row.completed_matches} jogos
+                      <div key={team.id} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: color }}
+                            />
+                            <TeamCrest
+                              src={team.crest}
+                              name={team.short_name}
+                              tla={team.tla}
+                              size="xs"
+                            />
+                            <span className="truncate font-semibold text-slate-900">
+                              {team.short_name}
+                            </span>
+                            <span className="tabular-nums text-[11px] text-slate-400">
+                              ({team.rank[0] ?? '—'}º proj.)
+                            </span>
+                          </div>
+                          <span className="tabular-nums font-bold text-slate-950">
+                            {currentMetricConfig.isPercent
+                              ? formatPercent(val, 1)
+                              : `${formatDecimal(val, 1)} pts`}
                           </span>
                         </div>
-                        <div className="mt-2 space-y-1">
-                          {items.map((item) => (
-                            <div
-                              key={item.id}
-                              className="flex items-center justify-between gap-3 tabular-nums"
-                            >
-                              <span className="flex items-center gap-1.5 min-w-0">
-                                <span
-                                  className="h-2.5 w-2.5 shrink-0 rounded-full"
-                                  style={{ backgroundColor: item.color }}
-                                />
-                                <span className="truncate font-medium text-slate-800">
-                                  {item.team!.short_name}
-                                </span>
-                              </span>
-                              <span className="font-bold text-slate-950">
-                                {currentMetricConfig.isPercent
-                                  ? formatPercent(item.value / 100, 1)
-                                  : `${formatDecimal(item.value, 1)} pts`}
-                              </span>
-                            </div>
-                          ))}
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/75">
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${Math.max(2, barPct).toFixed(1)}%`,
+                              backgroundColor: color,
+                            }}
+                          />
                         </div>
                       </div>
                     );
-                  }}
-                />
-                {selectedTeams.map((team) => {
-                  const color = colorByTeamId.get(team.id) ?? '#0f172a';
-                  const isDimmed = hoveredTeamId !== null && hoveredTeamId !== team.id;
-                  const isHighlighted = hoveredTeamId === team.id;
-                  return (
-                    <Line
-                      key={team.id}
-                      type="monotone"
-                      dataKey={`t_${team.id}`}
-                      name={team.short_name}
-                      stroke={color}
-                      strokeWidth={isHighlighted ? 3.2 : 2.1}
-                      strokeOpacity={isDimmed ? 0.2 : 0.95}
-                      dot={false}
-                      activeDot={{ r: 4.5, strokeWidth: 2, stroke: '#ffffff', fill: color }}
-                      isAnimationActive={false}
-                    />
-                  );
-                })}
-              </LineChart>
-            </ResponsiveContainer>
-          )}
-        </div>
-
-        {/* Variação Pré -> Atual dos clubes selecionados */}
-        {selectedTeams.length > 0 && (
-          <div className="mt-5 grid gap-2 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-3">
-            {[...selectedTeams]
-              .sort((a, b) => lastOf(b[metric]) - lastOf(a[metric]))
-              .map((team) => {
-                const color = colorByTeamId.get(team.id) ?? '#0f172a';
-                const startVal = team[metric][0] ?? 0;
-                const endVal = lastOf(team[metric]);
-                const diff = endVal - startVal;
-                return (
-                  <div
-                    key={team.id}
-                    onMouseEnter={() => setHoveredTeamId(team.id)}
-                    onMouseLeave={() => setHoveredTeamId(null)}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/60 px-3 py-2 text-xs transition-colors hover:border-slate-300 hover:bg-white"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="h-3 w-1 shrink-0 rounded-full"
-                        style={{ backgroundColor: color }}
-                      />
-                      <TeamCrest src={team.crest} name={team.short_name} tla={team.tla} size="xs" />
-                      <span className="truncate font-semibold text-slate-900">
-                        {team.short_name}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                      <span className="text-[11px] text-slate-400">
-                        {currentMetricConfig.isPercent
-                          ? formatPercent(startVal, 1)
-                          : formatDecimal(startVal, 1)}{' '}
-                        →
-                      </span>
-                      <span className="font-bold text-slate-950">
-                        {currentMetricConfig.isPercent
-                          ? formatPercent(endVal, 1)
-                          : `${formatDecimal(endVal, 1)}`}
-                      </span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                          Math.abs(diff) < 0.0005
-                            ? 'bg-slate-100 text-slate-500'
-                            : diff > 0
-                              ? metric === 'prob_z4'
-                                ? 'bg-rose-50 text-rose-700'
-                                : 'bg-emerald-50 text-emerald-800'
-                              : metric === 'prob_z4'
-                                ? 'bg-emerald-50 text-emerald-800'
-                                : 'bg-rose-50 text-rose-700'
-                        }`}
-                      >
-                        {currentMetricConfig.isPercent
-                          ? formatPp(diff, 1, true)
-                          : formatSignedDecimal(diff, 1)}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+                  })}
+              </div>
+            )}
           </div>
+        ) : (
+          <>
+            <div className="mt-5 h-[360px] w-full sm:h-[420px]">
+              {selectedTeams.length === 0 ? (
+                <div className="flex h-full flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 text-center px-4">
+                  <p className="text-sm font-semibold text-slate-700">Nenhum clube selecionado</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Escolha um grupo rápido acima ou clique nos clubes abaixo para comparar trajetórias.
+                  </p>
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={chartData} margin={{ top: 10, right: 16, left: -8, bottom: 6 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fontSize: 11, fill: '#475569' }}
+                      tickLine={false}
+                      axisLine={{ stroke: '#cbd5e1' }}
+                      minTickGap={16}
+                    />
+                    <YAxis
+                      domain={yAxisDomain}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={(v: number) =>
+                        currentMetricConfig.isPercent ? `${v}%` : `${v}`
+                      }
+                    />
+                    <Tooltip
+                      content={({ active, payload }) => {
+                        if (!active || !payload || payload.length === 0) return null;
+                        const row = payload[0]?.payload as {
+                          label: string;
+                          as_of_utc: string;
+                          completed_matches: number;
+                        };
+                        const items = payload
+                          .map((entry) => {
+                            const rawKey = String(entry.dataKey ?? '');
+                            const id = Number(rawKey.replace('t_', ''));
+                            const team = teamsById.get(id);
+                            return {
+                              id,
+                              team,
+                              color: entry.color ?? '#0f172a',
+                              value: typeof entry.value === 'number' ? entry.value : 0,
+                            };
+                          })
+                          .filter((item) => item.team !== undefined)
+                          .sort((a, b) => b.value - a.value);
+
+                        return (
+                          <div className="min-w-[205px] rounded-lg border border-slate-200 bg-white/98 p-3 text-xs shadow-xl">
+                            <div className="flex items-baseline justify-between gap-3 border-b border-slate-100 pb-1.5">
+                              <span className="font-bold text-slate-950">{row.label}</span>
+                              <span className="tabular-nums text-[11px] text-slate-500">
+                                {formatShortDateBR(row.as_of_utc)} · {row.completed_matches} jogos
+                              </span>
+                            </div>
+                            <div className="mt-2 space-y-1">
+                              {items.map((item) => (
+                                <div
+                                  key={item.id}
+                                  className="flex items-center justify-between gap-3 tabular-nums"
+                                >
+                                  <span className="flex items-center gap-1.5 min-w-0">
+                                    <span
+                                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                      style={{ backgroundColor: item.color }}
+                                    />
+                                    <span className="truncate font-medium text-slate-800">
+                                      {item.team!.short_name}
+                                    </span>
+                                  </span>
+                                  <span className="font-bold text-slate-950">
+                                    {currentMetricConfig.isPercent
+                                      ? formatPercent(item.value / 100, 1)
+                                      : `${formatDecimal(item.value, 1)} pts`}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      }}
+                    />
+                    {selectedTeams.map((team) => {
+                      const color = colorByTeamId.get(team.id) ?? '#0f172a';
+                      const isDimmed = hoveredTeamId !== null && hoveredTeamId !== team.id;
+                      const isHighlighted = hoveredTeamId === team.id;
+                      return (
+                        <Line
+                          key={team.id}
+                          type="monotone"
+                          dataKey={`t_${team.id}`}
+                          name={team.short_name}
+                          stroke={color}
+                          strokeWidth={isHighlighted ? 3.2 : 2.1}
+                          strokeOpacity={isDimmed ? 0.2 : 0.95}
+                          dot={false}
+                          activeDot={{ r: 4.5, strokeWidth: 2, stroke: '#ffffff', fill: color }}
+                          isAnimationActive={false}
+                        />
+                      );
+                    })}
+                  </LineChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+
+            {/* Variação Pré -> Atual dos clubes selecionados */}
+            {selectedTeams.length > 0 && (
+              <div className="mt-5 grid gap-2 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-3">
+                {[...selectedTeams]
+                  .sort((a, b) => lastOf(b[metric]) - lastOf(a[metric]))
+                  .map((team) => {
+                    const color = colorByTeamId.get(team.id) ?? '#0f172a';
+                    const startVal = team[metric][0] ?? 0;
+                    const endVal = lastOf(team[metric]);
+                    const diff = endVal - startVal;
+                    return (
+                      <div
+                        key={team.id}
+                        onMouseEnter={() => setHoveredTeamId(team.id)}
+                        onMouseLeave={() => setHoveredTeamId(null)}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/60 px-3 py-2 text-xs transition-colors hover:border-slate-300 hover:bg-white"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="h-3 w-1 shrink-0 rounded-full"
+                            style={{ backgroundColor: color }}
+                          />
+                          <TeamCrest src={team.crest} name={team.short_name} tla={team.tla} size="xs" />
+                          <span className="truncate font-semibold text-slate-900">
+                            {team.short_name}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                          <span className="text-[11px] text-slate-400">
+                            {currentMetricConfig.isPercent
+                              ? formatPercent(startVal, 1)
+                              : formatDecimal(startVal, 1)}{' '}
+                            →
+                          </span>
+                          <span className="font-bold text-slate-950">
+                            {currentMetricConfig.isPercent
+                              ? formatPercent(endVal, 1)
+                              : `${formatDecimal(endVal, 1)}`}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              Math.abs(diff) < 0.0005
+                                ? 'bg-slate-100 text-slate-500'
+                                : diff > 0
+                                  ? metric === 'prob_z4'
+                                    ? 'bg-rose-50 text-rose-700'
+                                    : 'bg-emerald-50 text-emerald-800'
+                                  : metric === 'prob_z4'
+                                    ? 'bg-emerald-50 text-emerald-800'
+                                    : 'bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {currentMetricConfig.isPercent
+                              ? formatPp(diff, 1, true)
+                              : formatSignedDecimal(diff, 1)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </>
         )}
       </section>
 
@@ -522,10 +605,14 @@ export function HistoryView({ history, promotedTeamIds }: HistoryViewProps) {
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-            Selecionar clubes individualmente (ordenados pela classificação atual)
+            Selecionar clubes individualmente (
+            {isPreseason ? 'ordenados pela projeção inicial' : 'ordenados pela classificação atual'}
+            )
           </h3>
           <span className="text-[11px] text-slate-400">
-            Passe o mouse sobre um clube ativo para destacar sua linha
+            {isPreseason
+              ? 'Clique para incluir ou remover clubes da comparação inicial'
+              : 'Passe o mouse sobre um clube ativo para destacar sua linha'}
           </span>
         </div>
 

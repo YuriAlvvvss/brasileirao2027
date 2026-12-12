@@ -67,7 +67,9 @@ export function Header({
             >
               <CalendarClock className="h-3.5 w-3.5 text-slate-500 shrink-0" />
               <span className="font-semibold text-slate-900 tabular-nums">
-                Rodada {latest.cutoff_round}
+                {latest.completed_matches === 0 && latest.cutoff_round === 0
+                  ? 'Pré-temporada · R0'
+                  : `Rodada ${latest.cutoff_round}`}
               </span>
               <span className="text-slate-300">|</span>
               <span className="tabular-nums text-slate-600">{formatDateBR(latest.as_of_utc)}</span>
